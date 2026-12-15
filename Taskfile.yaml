@@ -1,0 +1,39 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Собрать Telegram-бота
+    cmds:
+      - mkdir -p bin
+      - go build -o bin/edu{{exeExt}} ./cmd
+
+  run:
+    desc: Запустить бот с локальной конфигурацией
+    cmds:
+      - go run ./cmd
+
+  test:
+    desc: Выполнить тесты без внешних сервисов
+    cmds:
+      - TG_BOT_TEST_POSTGRES_DSN= TG_BOT_TEST_REDIS_ADDR= TG_BOT_TEST_JAEGER_OTLP= TG_BOT_TEST_JAEGER_QUERY= go test ./...
+
+  test:integration:
+    desc: Проверить интеграцию с тестовыми PostgreSQL и Redis
+    preconditions:
+      - sh: test -n "$TG_BOT_TEST_POSTGRES_DSN"
+        msg: Укажите адрес отдельной тестовой базы в TG_BOT_TEST_POSTGRES_DSN
+      - sh: test -n "$TG_BOT_TEST_REDIS_ADDR"
+        msg: Укажите адрес тестового Redis в TG_BOT_TEST_REDIS_ADDR
+    cmds:
+      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis
+
+  check:
+    desc: Выполнить тесты и статические проверки
+    cmds:
+      - task: test
+      - go vet ./...
+
+  check:architecture:
+    desc: Проверить зависимости домена и прикладного слоя
+    cmds:
+      - go test -count=1 ./internal/architecture

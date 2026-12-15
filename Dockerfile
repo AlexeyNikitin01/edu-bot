@@ -1,4 +1,4 @@
-FROM golang:1.24.2 AS builder
+FROM golang:1.27.5 AS builder
 WORKDIR /app
 
 COPY go.mod go.sum ./
@@ -6,14 +6,13 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o edu ./cmd/main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -o edu ./cmd
 
 FROM alpine:latest
 
-WORKDIR /root/
+WORKDIR /app
 
 COPY --from=builder /app/edu .
-COPY etc/config.docker.yml etc/config.yml
 COPY migrations/postgres migrations/postgres
 EXPOSE 8080
 

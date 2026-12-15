@@ -11,9 +11,15 @@ import (
 var Cfg *Config = nil
 
 type Config struct {
-	PSQL  *PG    `yaml:"psql"`
-	CACHE *Redis `yaml:"cache"`
-	Token string `yaml:"token"`
+	PSQL      *PG       `yaml:"psql"`
+	CACHE     *Redis    `yaml:"cache"`
+	Token     string    `yaml:"token"`
+	Telemetry Telemetry `yaml:"telemetry"`
+}
+
+type Telemetry struct {
+	MetricsAddr string `yaml:"metrics_addr"`
+	TracesURL   string `yaml:"traces_url"`
 }
 
 type Redis struct {
@@ -56,22 +62,47 @@ type PG struct {
 	DebugPG  bool   `yaml:"debug_pg"`
 }
 
-var PATH_TO_CFG = "./etc/config.yml"
+const defaultConfigPath = "./etc/config.yml"
 
 func NewCfg() (*Config, error) {
-	yamlFile, err := os.ReadFile(PATH_TO_CFG)
+	path := os.Getenv("CONFIG_PATH")
+	if path == "" {
+		path = defaultConfigPath
+	}
+	yamlFile, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "read file config")
 	}
 
-	var config *Config
+	var config Config
 
 	err = yaml.Unmarshal(yamlFile, &config)
 	if err != nil {
 		return nil, errors.Wrap(err, "unmarshal")
 	}
 
-	return config, nil
+	if config.PSQL == nil || config.CACHE == nil {
+		return nil, errors.New("в конфигурации требуются разделы psql и cache")
+	}
+	if value, ok := os.LookupEnv("POSTGRES_HOST"); ok {
+		config.PSQL.Host = value
+	}
+	if value, ok := os.LookupEnv("POSTGRES_PORT"); ok {
+		config.PSQL.Port = value
+	}
+	if value, ok := os.LookupEnv("REDIS_ADDR"); ok {
+		config.CACHE.Addr = value
+	}
+	if value, ok := os.LookupEnv("REDIS_PASSWORD"); ok {
+		config.CACHE.Password = value
+	}
+	if value, ok := os.LookupEnv("TELEMETRY_METRICS_ADDR"); ok {
+		config.Telemetry.MetricsAddr = value
+	}
+	if value, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); ok {
+		config.Telemetry.TracesURL = value
+	}
+	return &config, nil
 }
 
 func GetConfig() *Config {

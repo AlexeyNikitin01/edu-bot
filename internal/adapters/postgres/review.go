@@ -1,0 +1,216 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"bot/internal/application/study"
+	"bot/internal/domain/learner"
+	"bot/internal/domain/progress"
+)
+
+type reviewDB interface {
+	transactions
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type ReviewStore struct {
+	db      reviewDB
+	observe func(context.Context, func(context.Context) error) error
+}
+
+func NewReviewStore(db reviewDB, observe func(context.Context, func(context.Context) error) error) ReviewStore {
+	return ReviewStore{db: db, observe: observe}
+}
+
+func (s ReviewStore) run(ctx context.Context, call func(context.Context) error) error {
+	if s.observe == nil {
+		return call(ctx)
+	}
+	return s.observe(ctx, call)
+}
+
+const cardColumns = `SELECT q.id,q.tag_id,q.question,t.tag,a.answer,uq.is_edu,q.is_task
+	FROM users_questions uq JOIN questions q ON q.id=uq.question_id
+	JOIN tags t ON t.id=q.tag_id
+	JOIN answers a ON a.question_id=q.id AND a.is_correct AND a.deleted_at IS NULL
+	WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND q.deleted_at IS NULL`
+
+func (s ReviewStore) Card(ctx context.Context, id learner.ID, question int64) (study.Card, error) {
+	var card study.Card
+	err := s.run(ctx, func(ctx context.Context) error {
+		var err error
+		card, err = readCard(s.db.QueryContext(ctx, cardColumns+` AND q.id=$2 LIMIT 2`, id, question))
+		return err
+	})
+	return card, err
+}
+
+func (s ReviewStore) DueCard(ctx context.Context, id learner.ID, now time.Time) (study.Card, error) {
+	var card study.Card
+	err := s.run(ctx, func(ctx context.Context) error {
+		var err error
+		card, err = readCard(s.db.QueryContext(ctx, cardColumns+` AND q.id=(
+			SELECT qd.id FROM users_questions up JOIN questions qd ON qd.id=up.question_id
+			JOIN tags td ON td.id=qd.tag_id
+			WHERE up.user_id=$1 AND up.deleted_at IS NULL AND up.is_edu AND NOT up.is_pause
+			AND up.time_repeat<=$2 AND NOT qd.is_task AND qd.deleted_at IS NULL
+			AND NOT td.is_pause AND td.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM answers ad WHERE ad.question_id=qd.id AND ad.is_correct AND ad.deleted_at IS NULL)
+			ORDER BY random() LIMIT 1
+		) LIMIT 2`, id, now))
+		if errors.Is(err, study.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
+	if err == nil && card.ID == 0 {
+		err = study.ErrNotFound
+	}
+	return card, err
+}
+
+func readCard(rows *sql.Rows, err error) (study.Card, error) {
+	if err != nil {
+		return study.Card{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return study.Card{}, err
+		}
+		return study.Card{}, study.ErrNotFound
+	}
+	var result study.Card
+	if err = rows.Scan(&result.ID, &result.TagID, &result.Text, &result.Tag, &result.Answer, &result.Active, &result.Task); err != nil {
+		return study.Card{}, err
+	}
+	if rows.Next() {
+		return study.Card{}, study.ErrAmbiguous
+	}
+	return result, rows.Err()
+}
+
+func (s ReviewStore) DueLearners(ctx context.Context, now time.Time) (ids []learner.ID, err error) {
+	err = s.run(ctx, func(ctx context.Context) error {
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT u.tg_user_id
+			FROM users u JOIN users_questions uq ON uq.user_id=u.tg_user_id
+			JOIN questions q ON q.id=uq.question_id JOIN tags t ON t.id=q.tag_id
+			WHERE u.deleted_at IS NULL AND NOT u.block AND uq.deleted_at IS NULL AND uq.is_edu AND NOT uq.is_pause
+			AND NOT q.is_task AND q.deleted_at IS NULL AND t.deleted_at IS NULL AND NOT t.is_pause AND uq.time_repeat<=$1`, now)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id learner.ID
+			if err = rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	})
+	return ids, err
+}
+
+func (s ReviewStore) Nearest(ctx context.Context, id learner.ID, now time.Time) (next time.Time, err error) {
+	err = s.run(ctx, func(ctx context.Context) error {
+		return s.db.QueryRowContext(ctx, `SELECT greatest(coalesce(min(uq.time_repeat),$2),$2)
+			FROM users_questions uq JOIN questions q ON q.id=uq.question_id JOIN tags t ON t.id=q.tag_id
+			WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND uq.is_edu AND NOT uq.is_pause AND NOT t.is_pause`,
+			id, now).Scan(&next)
+	})
+	return next, err
+}
+
+func (s ReviewStore) Apply(ctx context.Context, id learner.ID, rating study.Rating, rate func(progress.State, bool) (progress.State, error)) (result progress.State, err error) {
+	err = s.run(ctx, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		state, expected, err := lockProgress(ctx, tx, id, rating)
+		if err != nil {
+			return err
+		}
+		correct := rating.Correct
+		if rating.PollID != "" {
+			if !expected.Valid {
+				return study.ErrNotFound
+			}
+			correct = expected.Int64 == int64(rating.Option)
+		}
+		result, err = rate(state, correct)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE users_questions SET
+			total_correct=$2,total_wrong=$3,total_serial=$4,time_repeat=$5,updated_at=now() WHERE id=$1`,
+			state.ID, result.Correct, result.Wrong, result.Series, result.Next)
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	return result, err
+}
+
+func lockProgress(ctx context.Context, tx *sql.Tx, id learner.ID, rating study.Rating) (progress.State, sql.NullInt64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT uq.id,uq.question_id,uq.total_correct,uq.total_wrong,
+		uq.total_serial,uq.time_repeat,uq.is_edu,uq.is_pause,uq.correct_answer
+		FROM users_questions uq JOIN questions q ON q.id=uq.question_id
+		WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND q.deleted_at IS NULL
+		AND (($2::text='' AND uq.question_id=$3) OR ($2::text<>'' AND uq.poll_id=$2))
+		AND (NOT $4::boolean OR q.is_task)
+		LIMIT 2 FOR UPDATE OF uq`, id, rating.PollID, rating.QuestionID, rating.Practice)
+	s := progress.State{LearnerID: id}
+	var expected sql.NullInt64
+	if err != nil {
+		return s, expected, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return s, expected, err
+		}
+		return s, expected, study.ErrNotFound
+	}
+	if err = rows.Scan(&s.ID, &s.QuestionID, &s.Correct, &s.Wrong, &s.Series, &s.Next, &s.Active, &s.Paused, &expected); err != nil {
+		return s, expected, err
+	}
+	if rows.Next() {
+		return s, expected, study.ErrAmbiguous
+	}
+	return s, expected, rows.Err()
+}
+
+func (s ReviewStore) Drop(ctx context.Context, id learner.ID, question int64) error {
+	return s.changeStatus(ctx, id, question, `UPDATE users_questions SET deleted_at=now(),updated_at=now() WHERE id=$1`)
+}
+
+func (s ReviewStore) Toggle(ctx context.Context, id learner.ID, question int64) error {
+	return s.changeStatus(ctx, id, question, `UPDATE users_questions SET is_edu=NOT is_edu,updated_at=now() WHERE id=$1`)
+}
+
+func (s ReviewStore) changeStatus(ctx context.Context, id learner.ID, question int64, statement string) error {
+	return s.run(ctx, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		state, _, err := lockProgress(ctx, tx, id, study.Rating{QuestionID: question})
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, statement, state.ID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
