@@ -13,7 +13,6 @@ FROM alpine:latest
 WORKDIR /app
 
 COPY --from=builder /app/edu .
-COPY migrations/postgres migrations/postgres
 EXPOSE 8080
 
 CMD ["./edu"]
