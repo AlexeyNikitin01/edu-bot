@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +26,7 @@ func TestBaselinePostgres(t *testing.T) {
 
 func openBaseline(t *testing.T) (context.Context, *sql.Tx) {
 	t.Helper()
+
 	dsn := os.Getenv("TG_BOT_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("укажите TG_BOT_TEST_POSTGRES_DSN для отдельной тестовой базы")
@@ -33,35 +34,54 @@ func openBaseline(t *testing.T) (context.Context, *sql.Tx) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
+
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() { _ = db.Close() })
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() { _ = tx.Rollback() })
 
 	schema := fmt.Sprintf("tg_bot_baseline_%d", time.Now().UnixNano())
 	baselineExec(t, ctx, tx, "CREATE SCHEMA "+schema+"; SET LOCAL search_path TO "+schema)
-	migrations, err := filepath.Glob("../../../migrations/postgres/*.up.sql")
-	if err != nil || len(migrations) == 0 {
-		t.Fatalf("миграции не найдены: %v", err)
-	}
-	for _, path := range migrations {
-		baselineSQLFile(t, ctx, tx, path)
-	}
+
+	baselineExec(t, ctx, tx, readBaselineSchema(t))
+
 	return ctx, tx
+}
+
+func readBaselineSchema(t *testing.T) string {
+	t.Helper()
+
+	data, err := os.ReadFile("../../../migrations/postgres/00005_schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	up, _, found := strings.Cut(string(data), "-- +goose Down")
+	if !found {
+		t.Fatal("в миграции отсутствует секция Goose Down")
+	}
+
+	return up
 }
 
 func baselineStorageWorkload(t *testing.T, ctx context.Context, tx *sql.Tx) {
 	t.Helper()
+
 	legacyDB := boil.GetDB()
 	counting := &baselineCounter{Tx: tx}
+
 	boil.SetDB(counting)
 	defer boil.SetDB(legacyDB)
+
 	baselineMeasure(t, counting, "запись карточки после разбора CSV", func() error {
 		return (legacyQuestion{}).SaveQuestions(ctx, "Что такое указатель?", "Основы Go", []string{"Адрес объекта", "Очередь"}, 21)
 	})
@@ -70,17 +90,22 @@ func baselineStorageWorkload(t *testing.T, ctx context.Context, tx *sql.Tx) {
 		if err != nil {
 			return err
 		}
+
 		if q.QuestionID != 201 {
 			return fmt.Errorf("подобран вопрос %d вместо готовой карточки 201", q.QuestionID)
 		}
+
 		return nil
 	})
 
 	baselineExec(t, ctx, tx, "SAVEPOINT before_tag_delete")
+
 	if err := (legacyTag{}).DeleteQuestionsByTag(ctx, 21, "Основы Go"); err != nil {
 		t.Fatal(err)
 	}
+
 	var selected, untouched int
+
 	err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FILTER (WHERE uq.user_id = 21 AND tg.id = 101),
 		       count(*) FILTER (WHERE uq.user_id = 22 AND tg.id = 101 OR uq.user_id = 21 AND tg.id = 102)
@@ -90,6 +115,7 @@ func baselineStorageWorkload(t *testing.T, ctx context.Context, tx *sql.Tx) {
 	if err != nil || selected != 0 || untouched != 2 {
 		t.Fatalf("удаление по тегу оставило %d выбранных и %d посторонних записей: %v", selected, untouched, err)
 	}
+
 	baselineExec(t, ctx, tx, "ROLLBACK TO SAVEPOINT before_tag_delete")
 
 	baselineExec(t, ctx, tx, `
@@ -103,6 +129,7 @@ func baselineStorageWorkload(t *testing.T, ctx context.Context, tx *sql.Tx) {
 
 func baselineExec(t *testing.T, ctx context.Context, tx *sql.Tx, statement string) {
 	t.Helper()
+
 	if _, err := tx.ExecContext(ctx, statement); err != nil {
 		t.Fatal(err)
 	}
@@ -110,16 +137,19 @@ func baselineExec(t *testing.T, ctx context.Context, tx *sql.Tx, statement strin
 
 func baselineSQLFile(t *testing.T, ctx context.Context, tx *sql.Tx, path string) {
 	t.Helper()
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Logf("данные из %s", path)
 	baselineExec(t, ctx, tx, string(data))
 }
 
 func baselineCheckIntegrity(t *testing.T, ctx context.Context, tx *sql.Tx, want [4]int) {
 	t.Helper()
+
 	queries := [4]string{
 		`SELECT
 			(SELECT count(*) FROM questions q LEFT JOIN tags tg ON tg.id = q.tag_id WHERE tg.id IS NULL)
@@ -132,15 +162,18 @@ func baselineCheckIntegrity(t *testing.T, ctx context.Context, tx *sql.Tx, want 
 			GROUP BY user_id, question_id HAVING count(*) > 1) duplicates`,
 		`SELECT count(*) FROM (SELECT tag FROM tags WHERE deleted_at IS NULL GROUP BY tag HAVING count(*) > 1) duplicates`,
 	}
+
 	var got [4]int
 	for i, query := range queries {
 		if err := tx.QueryRowContext(ctx, query).Scan(&got[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
+
 	if got != want {
 		t.Fatalf("нарушенные связи, неверные ответы, дубли прогресса и тегов: %v, ожидалось %v", got, want)
 	}
+
 	t.Logf("нарушенные связи, вопросы с неверным числом ответов, дубли прогресса и тегов: %v", got)
 }
 
@@ -168,22 +201,30 @@ func (c *baselineCounter) QueryRowContext(ctx context.Context, query string, arg
 
 func baselineMeasure(t *testing.T, db interface{ totalQueries() int }, operation string, run func() error) {
 	t.Helper()
+
 	const samples = 30
+
 	durations := make([]time.Duration, samples)
 	minQueries, maxQueries := 0, 0
+
 	for i := range durations {
 		before := db.totalQueries()
 		start := time.Now()
+
 		if err := run(); err != nil {
 			t.Fatalf("%s: %v", operation, err)
 		}
+
 		durations[i] = time.Since(start)
+
 		count := db.totalQueries() - before
 		if i == 0 || count < minQueries {
 			minQueries = count
 		}
+
 		maxQueries = max(maxQueries, count)
 	}
+
 	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
 	p95 := durations[(samples*95+99)/100-1]
 	t.Logf("%s: %d–%d запросов на операцию, p95 %v, %d измерений", operation, minQueries, maxQueries, p95, samples)

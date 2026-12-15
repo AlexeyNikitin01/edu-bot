@@ -15,6 +15,7 @@ func TestScheduleBoundaries(t *testing.T) {
 		{7, 168 * time.Hour, 12 * time.Hour}, {8, 336 * time.Hour, 12 * time.Hour},
 	}
 	now := time.Unix(100, 0)
+
 	for _, tt := range tests {
 		t.Run(tt.base.String(), func(t *testing.T) {
 			for _, edge := range []int{-1, 1} {
@@ -22,6 +23,7 @@ func TestScheduleBoundaries(t *testing.T) {
 					if edge < 0 {
 						return 0
 					}
+
 					return n - 1
 				})
 				if err != nil || s.Series != tt.series || s.Correct != 11 || !s.Next.Equal(now.Add(tt.base+time.Duration(edge)*tt.spread)) {
@@ -30,6 +32,7 @@ func TestScheduleBoundaries(t *testing.T) {
 			}
 		})
 	}
+
 	s, err := (State{Series: 3, Wrong: 2, Correct: 5}).Rated(now, false, nil)
 	if err != nil || s.Series != 0 || s.Wrong != 3 || s.Correct != 5 || !s.Next.Equal(now.Add(time.Second)) {
 		t.Fatalf("после ошибки: %+v %v", s, err)

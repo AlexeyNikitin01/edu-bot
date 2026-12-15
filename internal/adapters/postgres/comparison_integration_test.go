@@ -29,6 +29,7 @@ func (c countedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil || c.counter == nil {
 		return conn, err
 	}
+
 	return countedConn{Conn: conn, counter: c.counter}, nil
 }
 
@@ -52,22 +53,32 @@ func (c countedConn) QueryContext(ctx context.Context, query string, args []driv
 func TestCompareStoragePaths(t *testing.T) {
 	counter := &queryCount{}
 	ctx, _, conn, _, exec := openCommittedCounted(t, counter)
+
 	fixture, err := os.ReadFile("testdata/learning_baseline.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	exec(string(fixture))
+
 	legacyDB := boil.GetDB()
 	defer boil.SetDB(legacyDB)
+
 	baselineTx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer baselineTx.Rollback()
+
 	boil.SetDB(baselineTx)
-	const text = "Сравнение путей"
-	const tagName = "Основы Go"
+
+	const (
+		text    = "Сравнение путей"
+		tagName = "Основы Go"
+	)
+
 	answers := []string{"Правильный ответ", "Другой ответ"}
+
 	baselineMeasure(t, counter, "исходная запись карточки", func() error {
 		return (legacyQuestion{}).SaveQuestions(ctx, text, tagName, answers, 21)
 	})
@@ -75,19 +86,23 @@ func TestCompareStoragePaths(t *testing.T) {
 		_, err := (legacyReview{}).GetRandomNearestQuestionWithAnswer(ctx, 21)
 		return err
 	})
+
 	if err = baselineTx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 
 	writer := postgres.NewQuestionWriter(conn, nil)
 	reader := postgres.NewReviewStore(conn, nil)
+
 	baselineMeasure(t, counter, "новая запись карточки", func() error {
 		return writer.Create(ctx, tagName, func(tagID int64) (question.State, progress.State, error) {
 			q, err := question.NewAggregate(tagID, text, answers)
 			if err != nil {
 				return question.State{}, progress.State{}, err
 			}
+
 			state, err := progress.Initial(21, time.Now())
+
 			return q.State(), state, err
 		})
 	})
@@ -104,16 +119,20 @@ func closeLegacyRead(t *testing.T, ctx context.Context, conn *sql.Conn, exec fun
 	exec(`UPDATE users_questions SET time_repeat=now()+INTERVAL '1 hour' WHERE user_id=21;
 		UPDATE users_questions SET time_repeat=now()-INTERVAL '1 hour' WHERE id=(
 		SELECT max(id) FROM users_questions WHERE user_id=21)`)
+
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
+
 	boil.SetDB(tx)
+
 	got, err := (legacyReview{}).GetRandomNearestQuestionWithAnswer(ctx, 21)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got.R.GetQuestion().Question != text {
 		t.Fatal("исходный маршрут не прочитал карточку, записанную новой версией")
 	}

@@ -80,6 +80,7 @@ func newRecorder(tracer trace.Tracer) *Recorder {
 		Help: "Длительность операций бота в секундах.",
 	}, labels)
 	registry.MustRegister(operations, duration)
+
 	return &Recorder{tracer: tracer, handler: promhttp.HandlerFor(registry, promhttp.HandlerOpts{}), operations: operations, duration: duration}
 }
 
@@ -92,19 +93,27 @@ func (r *Recorder) For(operation Operation) func(context.Context, func(context.C
 }
 
 func (r *Recorder) Observe(ctx context.Context, operation Operation, call func(context.Context) error) error {
-	name := nameOf(operation)
+	return r.observe(ctx, nameOf(operation), call)
+}
+
+func (r *Recorder) observe(ctx context.Context, name string, call func(context.Context) error) error {
 	ctx, span := r.tracer.Start(ctx, name)
 	defer span.End()
+
 	start := time.Now()
 	err := call(ctx)
+
 	outcome := "success"
 	if err != nil {
 		outcome = "error"
+
 		span.SetStatus(codes.Error, "")
 	}
+
 	span.SetAttributes(attribute.String("outcome", outcome))
 	r.operations.WithLabelValues(name, outcome).Inc()
 	r.duration.WithLabelValues(name, outcome).Observe(time.Since(start).Seconds())
+
 	return err
 }
 
@@ -119,31 +128,39 @@ func Start(ctx context.Context, metricsAddr, tracesURL string, onServerError fun
 		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", "tg-bot"))),
 		sdktrace.WithSampler(sdktrace.NeverSample()),
 	}
+
 	if tracesURL != "" {
 		exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(tracesURL))
 		if err != nil {
 			return nil, err
 		}
+
 		options = append(options, sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.AlwaysSample())), sdktrace.WithBatcher(exporter))
 	}
+
 	provider := sdktrace.NewTracerProvider(options...)
+
 	result := &Runtime{Recorder: newRecorder(provider.Tracer("bot")), provider: provider}
 	if metricsAddr == "" {
 		return result, nil
 	}
+
 	listener, err := net.Listen("tcp", metricsAddr)
 	if err != nil {
 		_ = provider.Shutdown(ctx)
 		return nil, err
 	}
+
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", result.Handler())
+
 	result.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := result.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && onServerError != nil {
 			onServerError(err)
 		}
 	}()
+
 	return result, nil
 }
 
@@ -152,5 +169,6 @@ func (r *Runtime) Close(ctx context.Context) error {
 	if r.server != nil {
 		err = r.server.Shutdown(ctx)
 	}
+
 	return errors.Join(err, r.provider.Shutdown(ctx))
 }

@@ -49,6 +49,7 @@ func (r *Redis) GetTTL() time.Duration {
 	if r.TTL != nil && r.TTL.Day > 0 {
 		return r.TTL.Day
 	}
+
 	return 7 * 24 * time.Hour // значение по умолчанию: 7 дней
 }
 
@@ -69,6 +70,7 @@ func NewCfg() (*Config, error) {
 	if path == "" {
 		path = defaultConfigPath
 	}
+
 	yamlFile, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "read file config")
@@ -84,24 +86,31 @@ func NewCfg() (*Config, error) {
 	if config.PSQL == nil || config.CACHE == nil {
 		return nil, errors.New("в конфигурации требуются разделы psql и cache")
 	}
+
 	if value, ok := os.LookupEnv("POSTGRES_HOST"); ok {
 		config.PSQL.Host = value
 	}
+
 	if value, ok := os.LookupEnv("POSTGRES_PORT"); ok {
 		config.PSQL.Port = value
 	}
+
 	if value, ok := os.LookupEnv("REDIS_ADDR"); ok {
 		config.CACHE.Addr = value
 	}
+
 	if value, ok := os.LookupEnv("REDIS_PASSWORD"); ok {
 		config.CACHE.Password = value
 	}
+
 	if value, ok := os.LookupEnv("TELEMETRY_METRICS_ADDR"); ok {
 		config.Telemetry.MetricsAddr = value
 	}
+
 	if value, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); ok {
 		config.Telemetry.TracesURL = value
 	}
+
 	return &config, nil
 }
 
@@ -111,7 +120,9 @@ func GetConfig() *Config {
 		if err != nil {
 			panic(err)
 		}
+
 		Cfg = c
 	}
+
 	return Cfg
 }

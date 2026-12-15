@@ -15,6 +15,7 @@ func Restore(id ID, blocked bool) (Learner, error) {
 	if id <= 0 {
 		return Learner{}, ErrInvalidID
 	}
+
 	return Learner{id: id, blocked: blocked}, nil
 }
 

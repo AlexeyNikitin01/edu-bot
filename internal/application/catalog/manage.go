@@ -1,40 +1,52 @@
 package catalog
 
 import (
+	"context"
+	"errors"
+	"strings"
+
 	"bot/internal/domain/learner"
 	"bot/internal/domain/question"
 	"bot/internal/domain/tag"
-	"context"
-	"strings"
+	"bot/internal/ports"
 )
 
 type Management struct {
-	read     CatalogRead
-	write    CatalogWrite
+	read     ports.CatalogRead
+	write    ports.CatalogWrite
 	creation *Creation
+	tags     ports.TagUpdater
 }
 
-func NewManagement(read CatalogRead, write CatalogWrite, creation *Creation) Management {
+func NewManagement(read ports.CatalogRead, write ports.CatalogWrite, creation *Creation) Management {
 	return Management{read: read, write: write, creation: creation}
 }
 
-func (m Management) Tags(ctx context.Context, id learner.ID, index int) (Page[tag.TopicState], error) {
+func (m Management) WithTagUpdater(tags ports.TagUpdater) Management {
+	m.tags = tags
+
+	return m
+}
+
+func (m Management) Tags(ctx context.Context, id learner.ID, index int) (ports.Page[tag.TopicState], error) {
 	p, err := m.read.Tags(ctx, id, max(0, index))
 	if err == nil && p.Index >= p.Pages() {
 		return m.read.Tags(ctx, id, p.Pages()-1)
 	}
+
 	return p, err
 }
 
-func (m Management) Questions(ctx context.Context, id learner.ID, tagName string, index int) (Page[QuestionRow], error) {
+func (m Management) Questions(ctx context.Context, id learner.ID, tagName string, index int) (ports.Page[ports.QuestionRow], error) {
 	p, err := m.read.Questions(ctx, id, tagName, max(0, index))
 	if err == nil && p.Index >= p.Pages() {
 		return m.read.Questions(ctx, id, tagName, p.Pages()-1)
 	}
+
 	return p, err
 }
 
-func (m Management) Question(ctx context.Context, id learner.ID, q int64) (QuestionDetail, error) {
+func (m Management) Question(ctx context.Context, id learner.ID, q int64) (ports.QuestionDetail, error) {
 	return m.read.Question(ctx, id, q)
 }
 
@@ -47,7 +59,23 @@ func (m Management) Toggle(ctx context.Context, id learner.ID, q int64) error {
 }
 
 func (m Management) Pause(ctx context.Context, id learner.ID, t int64) error {
-	return m.write.ChangeTag(ctx, id, t, func(topic *tag.Topic) error { return topic.SetPaused(!topic.State().Paused) })
+	if m.tags == nil {
+		return m.write.ChangeTag(ctx, id, t, func(topic *tag.Topic) error { return topic.SetPaused(!topic.State().Paused) })
+	}
+
+	filter := ports.Filter[ports.TagCriteria]{Scope: ports.CRUDScope{LearnerID: id}, Criteria: ports.TagCriteria{ID: t}}
+	opts := ports.Opts[ports.TagOpts]{
+		Entity:     ports.TagOpts{TogglePaused: true},
+		Repository: ports.RepositoryOpts{LockForUpdate: true},
+		Decorator:  ports.DecoratorOpts{Source: ports.CRUDSourceCatalog},
+	}
+
+	_, err := m.tags.Update(ctx, filter, tag.TopicState{}, opts)
+	if errors.Is(err, ports.ErrCRUDNotFound) {
+		return ports.ErrMissing
+	}
+
+	return err
 }
 
 func (m Management) Delete(ctx context.Context, id learner.ID, q int64) error {
@@ -71,8 +99,10 @@ const (
 )
 
 func (m Management) BeginEdit(ctx context.Context, id learner.ID, field EditField, target int64) error {
-	var draft Draft
-	draft.Step = TagStep
+	var draft ports.Draft
+
+	draft.Step = ports.TagStep
+
 	switch field {
 	case TagName:
 		draft.TagID = target
@@ -85,18 +115,23 @@ func (m Management) BeginEdit(ctx context.Context, id learner.ID, field EditFiel
 	default:
 		return ErrWrongStep
 	}
+
 	lock := m.creation.lock(id)
 	defer lock.Unlock()
+
 	current, found, err := m.creation.Load(ctx, id)
 	if err != nil {
 		return err
 	}
+
 	if found && !current.Editing() {
 		return ErrWrongStep
 	}
+
 	if _, err = m.value(ctx, id, draft, target); err != nil {
 		return err
 	}
+
 	return m.creation.drafts.Put(ctx, id, draft)
 }
 
@@ -105,16 +140,19 @@ func (m Management) Value(ctx context.Context, id learner.ID, target int64) (str
 	if err != nil {
 		return "", err
 	}
+
 	if !found {
 		return "", ErrNoDraft
 	}
+
 	return m.value(ctx, id, d, target)
 }
 
-func (m Management) value(ctx context.Context, id learner.ID, draft Draft, target int64) (string, error) {
+func (m Management) value(ctx context.Context, id learner.ID, draft ports.Draft, target int64) (string, error) {
 	if target <= 0 {
-		return "", ErrMissing
+		return "", ports.ErrMissing
 	}
+
 	switch target {
 	case draft.TagID:
 		topic, err := m.read.Tag(ctx, id, target)
@@ -124,47 +162,56 @@ func (m Management) value(ctx context.Context, id learner.ID, draft Draft, targe
 		if target == draft.QuestionIDByTag {
 			return q.Tag, err
 		}
+
 		return q.State.Text, err
 	case draft.AnswerID:
 		qid, err := m.read.QuestionByAnswer(ctx, id, target)
 		if err != nil {
 			return "", err
 		}
+
 		q, err := m.read.Question(ctx, id, qid)
 		if err != nil {
 			return "", err
 		}
+
 		for _, answer := range q.State.Answers {
 			if answer.ID == target && !answer.Deleted {
 				return answer.Text, nil
 			}
 		}
 	}
-	return "", ErrMissing
+
+	return "", ports.ErrMissing
 }
 
 func (m Management) Edit(ctx context.Context, id learner.ID, text string) (EditField, error) {
 	lock := m.creation.lock(id)
 	defer lock.Unlock()
+
 	d, found, err := m.creation.Load(ctx, id)
 	if err != nil {
 		return 0, err
 	}
+
 	if !found || !d.Editing() {
 		return 0, ErrNoDraft
 	}
+
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return 0, ErrEmptyInput
 	}
+
 	field, err := m.edit(ctx, id, d, text)
 	if err != nil {
 		return field, err
 	}
+
 	return field, m.creation.drafts.Delete(ctx, id)
 }
 
-func (m Management) edit(ctx context.Context, id learner.ID, d Draft, text string) (EditField, error) {
+func (m Management) edit(ctx context.Context, id learner.ID, d ports.Draft, text string) (EditField, error) {
 	switch {
 	case d.TagID > 0:
 		return TagName, m.write.ChangeTag(ctx, id, d.TagID, func(t *tag.Topic) error { return t.Rename(text) })
@@ -175,6 +222,7 @@ func (m Management) edit(ctx context.Context, id learner.ID, d Draft, text strin
 		if err != nil {
 			return AnswerText, err
 		}
+
 		return AnswerText, m.write.ChangeQuestion(ctx, id, qid, "", func(q *question.Aggregate, _ int64) error { return q.EditAnswer(d.AnswerID, text) })
 	default:
 		return QuestionTag, m.write.ChangeQuestion(ctx, id, d.QuestionIDByTag, text, func(q *question.Aggregate, tagID int64) error { return q.Move(tagID) })

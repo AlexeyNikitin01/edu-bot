@@ -1,11 +1,13 @@
 package telegram
 
 import (
-	"bot/internal/application/study"
 	"context"
 	"fmt"
-	"gopkg.in/telebot.v3"
 	"testing"
+
+	"bot/internal/ports"
+
+	"gopkg.in/telebot.v3"
 )
 
 func TestReviewTransport(t *testing.T) {
@@ -21,21 +23,24 @@ func TestReviewTransport(t *testing.T) {
 			t.Fatalf("%s: %d %q %v", tt.data, id, owner, err)
 		}
 	}
+
 	for _, tt := range []struct {
 		err  error
-		want study.SendOutcome
+		want ports.SendOutcome
 	}{
-		{nil, study.Sent}, {fmt.Errorf("ответ: %w", telebot.ErrBadUserID), study.Rejected},
-		{telebot.ErrInternal, study.Unknown}, {context.DeadlineExceeded, study.Unknown},
+		{nil, ports.Sent}, {fmt.Errorf("ответ: %w", telebot.ErrBadUserID), ports.Rejected},
+		{telebot.ErrInternal, ports.Unknown}, {context.DeadlineExceeded, ports.Unknown},
 	} {
 		if got := deliveryOutcome(tt.err); got != tt.want {
 			t.Fatalf("исход %v вместо %v: %v", got, tt.want, tt.err)
 		}
 	}
-	card := study.Card{ID: 21, Text: "текст", Answer: "ответ"}
+
+	card := ports.Card{ID: 21, Text: "текст", Answer: "ответ"}
 	if reviewText(card, false) != ": текст" || reviewText(card, true) != ": текст\n\nответ" {
 		t.Fatal("видимость ответа нарушена")
 	}
+
 	for _, row := range reviewButtons(card, "token", false).InlineKeyboard {
 		for _, button := range row {
 			if button.Data != "21:token" {

@@ -15,5 +15,6 @@ func Connect(ctx context.Context, cfg *config.Redis) (*redisclient.Client, error
 		_ = client.Close()
 		return nil, err
 	}
+
 	return client, nil
 }

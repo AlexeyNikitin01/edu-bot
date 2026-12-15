@@ -1,13 +1,14 @@
 package telegram
 
 import (
-	"bot/internal/application/study"
-	"bot/internal/ports/task"
 	"testing"
+
+	"bot/internal/adapters/telegram/task"
+	"bot/internal/ports"
 )
 
 func TestPracticeButtonsKeepQuestionAndTopicKeys(t *testing.T) {
-	card := study.Card{ID: 21, TagID: 4, Active: true}
+	card := ports.Card{ID: 21, TagID: 4, Active: true}
 	for _, tt := range []struct {
 		show     bool
 		expected string
@@ -19,6 +20,7 @@ func TestPracticeButtonsKeepQuestionAndTopicKeys(t *testing.T) {
 			t.Fatalf("кнопки задачи: %+v", buttons)
 		}
 	}
+
 	next := taskNavigation(card).InlineKeyboard[0][0]
 	if next.Unique != PracticeTopic || next.Data != "4" {
 		t.Fatalf("переход к теме: %+v", next)

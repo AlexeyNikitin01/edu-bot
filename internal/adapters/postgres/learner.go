@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"errors"
 
-	"bot/internal/application/enrollment"
 	"bot/internal/domain/learner"
+	"bot/internal/ports"
 )
 
 type learnerQueries interface {
@@ -26,16 +26,19 @@ func (r Learners) Find(ctx context.Context, id learner.ID) (person learner.Learn
 	err = r.query(ctx, func(ctx context.Context) error {
 		person, err = scanLearner(r.db.QueryRowContext(ctx,
 			"SELECT tg_user_id, block FROM users WHERE tg_user_id = $1 AND deleted_at IS NULL", id))
+
 		found = err == nil
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
+
 		return err
 	})
+
 	return person, found, err
 }
 
-func (r Learners) Register(ctx context.Context, data enrollment.Registration) (person learner.Learner, err error) {
+func (r Learners) Register(ctx context.Context, data ports.Registration) (person learner.Learner, err error) {
 	err = r.query(ctx, func(ctx context.Context) error {
 		person, err = scanLearner(r.db.QueryRowContext(ctx, `
 			INSERT INTO users (tg_user_id, chat_id, first_name) VALUES ($1, $2, $3)
@@ -49,8 +52,10 @@ func (r Learners) Register(ctx context.Context, data enrollment.Registration) (p
 			person, err = scanLearner(r.db.QueryRowContext(ctx,
 				"SELECT tg_user_id, block FROM users WHERE tg_user_id = $1 AND (deleted_at IS NULL OR block)", data.ID))
 		}
+
 		return err
 	})
+
 	return person, err
 }
 
@@ -58,14 +63,18 @@ func (r Learners) query(ctx context.Context, fn func(context.Context) error) err
 	if r.observe == nil {
 		return fn(ctx)
 	}
+
 	return r.observe(ctx, fn)
 }
 
 func scanLearner(row *sql.Row) (learner.Learner, error) {
-	var id learner.ID
-	var blocked bool
+	var (
+		id      learner.ID
+		blocked bool
+	)
 	if err := row.Scan(&id, &blocked); err != nil {
 		return learner.Learner{}, err
 	}
+
 	return learner.Restore(id, blocked)
 }

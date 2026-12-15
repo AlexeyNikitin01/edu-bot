@@ -7,6 +7,8 @@ import (
 
 	"bot/internal/application/enrollment"
 	"bot/internal/domain/learner"
+	"bot/internal/ports"
+
 	"gopkg.in/telebot.v3"
 )
 
@@ -27,9 +29,9 @@ func (c *identityContext) Send(what any, _ ...any) error {
 }
 func (c *identityContext) Reply(what any, _ ...any) error { return c.Send(what) }
 
-type identifierFunc func(context.Context, enrollment.Registration) (learner.Learner, error)
+type identifierFunc func(context.Context, ports.Registration) (learner.Learner, error)
 
-func (f identifierFunc) Identify(ctx context.Context, data enrollment.Registration) (learner.Learner, error) {
+func (f identifierFunc) Identify(ctx context.Context, data ports.Registration) (learner.Learner, error) {
 	return f(ctx, data)
 }
 
@@ -53,25 +55,32 @@ func TestIdentityMiddleware(t *testing.T) {
 			observed, next := false, false
 			observe := func(got context.Context, call func(context.Context) error) error {
 				observed = true
+
 				if got != ctx {
 					t.Fatal("не передан контекст события")
 				}
+
 				return call(got)
 			}
-			service := identifierFunc(func(got context.Context, data enrollment.Registration) (learner.Learner, error) {
+			service := identifierFunc(func(got context.Context, data ports.Registration) (learner.Learner, error) {
 				if got != ctx || data.ID != 21 || data.ChatID != 0 {
 					t.Fatal("неверные входные данные")
 				}
+
 				if tt.failure != nil {
 					return learner.Learner{}, tt.failure
 				}
+
 				return learner.Restore(21, false)
 			})
+
 			err := Identity(context.Background(), service, observe)(func(c telebot.Context) error {
 				next = true
+
 				if user, ok := c.Get("user").(learner.Learner); !ok || user.ID() != 21 {
 					t.Fatal("обработчик не получил идентификатор")
 				}
+
 				return nil
 			})(bot)
 			if err != nil || next != tt.next || observed != (tt.sender != nil) || bot.message != tt.reply {

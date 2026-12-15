@@ -17,6 +17,7 @@ func TestRestore(t *testing.T) {
 			if (err == nil) != tt.valid {
 				t.Fatalf("ошибка: %v", err)
 			}
+
 			if tt.valid && (person.ID() != tt.id || person.Blocked() != tt.blocked) {
 				t.Fatal("неверное состояние учащегося")
 			}

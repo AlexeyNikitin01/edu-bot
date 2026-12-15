@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"bot/internal/application/study"
 	"bot/internal/domain/learner"
+	"bot/internal/ports"
+
 	redisclient "github.com/redis/go-redis/v9"
 )
 
@@ -28,32 +29,37 @@ func ownerKey(id learner.ID) string { return waitingKey(id) + ":owner" }
 
 const legacyWaitingSet = "bot:waiting_users"
 
-func claimValue(c study.Claim) string {
+func claimValue(c ports.Claim) string {
 	if c.QuestionID == 0 {
 		return c.Owner
 	}
+
 	return strconv.FormatInt(c.QuestionID, 10) + ":" + c.Owner
 }
 
-func (r Reservations) Acquire(ctx context.Context, id learner.ID, claim study.Claim) (won bool, err error) {
+func (r Reservations) Acquire(ctx context.Context, id learner.ID, claim ports.Claim) (won bool, err error) {
 	err = r.run(ctx, func(ctx context.Context) error {
 		result, err := acquireWaiting.Run(ctx, r.client, []string{waitingKey(id), ownerKey(id), legacyWaitingSet},
 			claimValue(claim), max(int64(1), r.ttl.Milliseconds()), int64(id)).Int()
 		won = result == 1
+
 		return err
 	})
+
 	return won, err
 }
 
-func (r Reservations) Current(ctx context.Context, id learner.ID) (claim study.Claim, err error) {
+func (r Reservations) Current(ctx context.Context, id learner.ID) (claim ports.Claim, err error) {
 	err = r.run(ctx, func(ctx context.Context) error {
 		values, err := r.client.MGet(ctx, waitingKey(id), ownerKey(id)).Result()
 		if err != nil {
 			return err
 		}
+
 		if values[0] == nil {
 			return nil
 		}
+
 		value, ok := values[1].(string)
 		if !ok {
 			value, ok = values[0].(string)
@@ -61,18 +67,23 @@ func (r Reservations) Current(ctx context.Context, id learner.ID) (claim study.C
 				return errors.New("повреждён флаг ожидания")
 			}
 		}
+
 		prefix, owner, found := strings.Cut(value, ":")
 		if !found {
-			claim = study.Claim{Owner: value}
+			claim = ports.Claim{Owner: value}
 			return nil
 		}
+
 		id, err := strconv.ParseInt(prefix, 10, 64)
 		if err != nil || id <= 0 || owner == "" {
 			return errors.New("повреждён резерв выдачи")
 		}
-		claim = study.Claim{Owner: owner, QuestionID: id}
+
+		claim = ports.Claim{Owner: owner, QuestionID: id}
+
 		return nil
 	})
+
 	return claim, err
 }
 
@@ -97,7 +108,7 @@ redis.call("SREM", KEYS[3], ARGV[2])
 return 1
 `)
 
-func (r Reservations) Release(ctx context.Context, id learner.ID, claim study.Claim) error {
+func (r Reservations) Release(ctx context.Context, id learner.ID, claim ports.Claim) error {
 	return r.run(ctx, func(ctx context.Context) error {
 		return releaseWaiting.Run(ctx, r.client, []string{waitingKey(id), ownerKey(id), legacyWaitingSet}, claimValue(claim), int64(id)).Err()
 	})
@@ -107,5 +118,6 @@ func (r Reservations) run(ctx context.Context, call func(context.Context) error)
 	if r.observe == nil {
 		return call(ctx)
 	}
+
 	return r.observe(ctx, call)
 }

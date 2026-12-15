@@ -26,6 +26,7 @@ func NewTopic(name string) (*Topic, error) {
 	if err := t.Rename(name); err != nil {
 		return nil, err
 	}
+
 	return t, nil
 }
 
@@ -33,6 +34,7 @@ func RestoreTopic(state TopicState) (*Topic, error) {
 	if state.ID <= 0 || strings.TrimSpace(state.Name) == "" {
 		return nil, ErrInvalidTopic
 	}
+
 	return &Topic{state: state}, nil
 }
 
@@ -44,11 +46,14 @@ func (t *Topic) Rename(name string) error {
 	if t.state.Deleted {
 		return ErrDeletedTopic
 	}
+
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return ErrInvalidTopic
 	}
+
 	t.state.Name = name
+
 	return nil
 }
 
@@ -56,7 +61,9 @@ func (t *Topic) SetPaused(paused bool) error {
 	if t.state.Deleted {
 		return ErrDeletedTopic
 	}
+
 	t.state.Paused = paused
+
 	return nil
 }
 

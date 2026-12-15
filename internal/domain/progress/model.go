@@ -25,5 +25,6 @@ func Initial(id learner.ID, now time.Time) (State, error) {
 	if id <= 0 || now.IsZero() {
 		return State{}, ErrInvalidProgress
 	}
+
 	return State{LearnerID: id, Next: now.Add(5 * time.Minute), Active: true}, nil
 }

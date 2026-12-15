@@ -30,6 +30,7 @@ func (legacyQuestion) SaveQuestions(ctx context.Context, question, tag string, a
 		if err = eduTag.Insert(ctx, boil.GetContextDB(), boil.Infer()); err != nil {
 			return err
 		}
+
 		if err = eduTag.Reload(ctx, boil.GetContextDB()); err != nil {
 			return err
 		}
@@ -42,6 +43,7 @@ func (legacyQuestion) SaveQuestions(ctx context.Context, question, tag string, a
 	if strings.HasPrefix(question, "ЗАДАЧА") {
 		newQuestion.IsTask = true
 	}
+
 	if err = newQuestion.Insert(ctx, boil.GetContextDB(), boil.Infer()); err != nil {
 		return err
 	}

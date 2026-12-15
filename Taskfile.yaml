@@ -1,5 +1,8 @@
 version: '3'
 
+env:
+  GOTOOLCHAIN: go1.27.5+auto
+
 tasks:
   build:
     desc: Собрать Telegram-бота
@@ -25,15 +28,17 @@ tasks:
       - sh: test -n "$TG_BOT_TEST_REDIS_ADDR"
         msg: Укажите адрес тестового Redis в TG_BOT_TEST_REDIS_ADDR
     cmds:
-      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis
+      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations
+
+  lint:
+    desc: Проверить Go-код, зависимости между слоями, пробелы и YAML
+    cmds:
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config .golangci.yaml {{.CLI_ARGS}} ./...
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/mikefarah/yq/v4@v4.52.4 -p yaml -o props .golangci.yaml Taskfile.yaml .github/workflows/deploy.yml
+      - git diff --check
 
   check:
     desc: Выполнить тесты и статические проверки
     cmds:
       - task: test
-      - go vet ./...
-
-  check:architecture:
-    desc: Проверить зависимости домена и прикладного слоя
-    cmds:
-      - go test -count=1 ./internal/architecture
+      - task: lint

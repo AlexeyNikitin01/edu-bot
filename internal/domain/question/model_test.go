@@ -27,9 +27,11 @@ func TestNewAggregate(t *testing.T) {
 			if (err != nil) != tt.invalid {
 				t.Fatalf("ошибка: %v", err)
 			}
+
 			if tt.invalid {
 				return
 			}
+
 			s := q.State()
 			if s.Kind != tt.kind || s.TagID != tt.tag || len(s.Answers) != len(tt.answers) || !s.Answers[0].Correct {
 				t.Fatalf("неверное состояние: %+v", s)
@@ -64,24 +66,32 @@ func TestAggregateEditsKeepKindAndAnswerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if err = q.Rename("ЗАДАЧА: новый текст"); err != nil {
 		t.Fatal(err)
 	}
+
 	if err = q.Move(5); err != nil {
 		t.Fatal(err)
 	}
+
 	if err = q.EditAnswer(2, "Чужой"); !errors.Is(err, ErrAnswerNotFound) {
 		t.Fatalf("ошибка: %v", err)
 	}
+
 	if err = q.EditAnswer(1, "Новый ответ"); err != nil {
 		t.Fatal(err)
 	}
+
 	s := q.State()
+
 	s.Answers[0].Text = "Изменение копии"
 	if got := q.State(); got.Kind != Card || got.TagID != 5 || got.Answers[0].ID != 1 || got.Answers[0].Text != "Новый ответ" {
 		t.Fatalf("неверное состояние: %+v", got)
 	}
+
 	q.Delete()
+
 	if err = q.Rename("Изменение удалённого"); !errors.Is(err, ErrDeleted) {
 		t.Fatalf("ошибка: %v", err)
 	}

@@ -1,4 +1,0 @@
-DROP TABLE IF EXISTS users_questions;
-DROP TABLE IF EXISTS users;
-DROP TABLE IF EXISTS answers;
-DROP TABLE IF EXISTS questions;

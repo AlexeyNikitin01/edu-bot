@@ -6,32 +6,36 @@ import (
 
 	"bot/internal/application/enrollment"
 	"bot/internal/domain/learner"
+	"bot/internal/ports"
+
 	"gopkg.in/telebot.v3"
 )
 
-type Identifier interface {
-	Identify(context.Context, enrollment.Registration) (learner.Learner, error)
-}
-
-func Identity(base context.Context, service Identifier, observe func(context.Context, func(context.Context) error) error) telebot.MiddlewareFunc {
+func Identity(base context.Context, service ports.Identifier, observe func(context.Context, func(context.Context) error) error) telebot.MiddlewareFunc {
 	return func(next telebot.HandlerFunc) telebot.HandlerFunc {
 		return func(c telebot.Context) error {
 			sender := c.Sender()
 			if sender == nil {
 				return nil
 			}
-			data := enrollment.Registration{ID: learner.ID(sender.ID), Name: sender.FirstName}
+
+			data := ports.Registration{ID: learner.ID(sender.ID), Name: sender.FirstName}
 			if chat := c.Chat(); chat != nil {
 				data.ChatID = chat.ID
 			}
+
 			ctx, ok := c.Get("ctx").(context.Context)
 			if !ok {
 				ctx = base
 			}
+
 			var person learner.Learner
+
 			err := observe(ctx, func(ctx context.Context) error {
 				var err error
+
 				person, err = service.Identify(ctx, data)
+
 				return err
 			})
 			switch {
@@ -44,7 +48,9 @@ func Identity(base context.Context, service Identifier, observe func(context.Con
 			case err != nil:
 				return c.Reply("Произошла ошибка при авторизации: невозможно получить пользователя")
 			}
+
 			c.Set("user", person)
+
 			return next(c)
 		}
 	}

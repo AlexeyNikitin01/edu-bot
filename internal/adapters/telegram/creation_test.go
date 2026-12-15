@@ -11,6 +11,8 @@ import (
 	"bot/internal/domain/learner"
 	"bot/internal/domain/progress"
 	"bot/internal/domain/question"
+	"bot/internal/ports"
+
 	"gopkg.in/telebot.v3"
 )
 
@@ -30,14 +32,14 @@ func (c *catalogContext) Send(what any, _ ...any) error {
 }
 
 type catalogFakeDraft struct {
-	value catalog.Draft
+	value ports.Draft
 	found bool
 }
 
-func (d *catalogFakeDraft) Get(context.Context, learner.ID) (catalog.Draft, bool, error) {
+func (d *catalogFakeDraft) Get(context.Context, learner.ID) (ports.Draft, bool, error) {
 	return d.value, d.found, nil
 }
-func (d *catalogFakeDraft) Put(_ context.Context, _ learner.ID, value catalog.Draft) error {
+func (d *catalogFakeDraft) Put(_ context.Context, _ learner.ID, value ports.Draft) error {
 	d.value, d.found = value, true
 	return nil
 }
@@ -50,11 +52,13 @@ func (w *catalogFakeWriter) Create(_ context.Context, _ string, build func(int64
 	if err == nil {
 		w.rows = append(w.rows, q)
 	}
+
 	return err
 }
 
 func TestCatalogTransport(t *testing.T) {
 	run := func(ctx context.Context, call func(context.Context) error) error { return call(ctx) }
+
 	for _, tt := range []struct {
 		name, text string
 		file       bool
@@ -69,25 +73,31 @@ func TestCatalogTransport(t *testing.T) {
 			drafts, writer := &catalogFakeDraft{}, &catalogFakeWriter{}
 			a := NewCatalog(catalog.NewCreation(drafts, writer, time.Now), nil, run, run)
 			a.openFile = func(telebot.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(tt.text)), nil }
+
 			c := &catalogContext{identityContext: identityContext{sender: &telebot.User{ID: 21}}, input: &telebot.Message{Text: tt.text}}
 			if tt.file {
 				c.input.Document = &telebot.Document{FileName: "input.csv"}
 			}
+
 			if err := a.Import(c); err != nil || len(writer.rows) != tt.writes || !strings.Contains(c.message, tt.want) {
 				t.Fatalf("записи %v, сообщение %q, ошибка %v", writer.rows, c.message, err)
 			}
 		})
 	}
+
 	t.Run("кнопка тега и отмена", func(t *testing.T) {
 		drafts, writer := &catalogFakeDraft{}, &catalogFakeWriter{}
 		a := NewCatalog(catalog.NewCreation(drafts, writer, time.Now), func(c telebot.Context) error { return c.Send("список тегов") }, run, run)
+
 		c := &catalogContext{identityContext: identityContext{sender: &telebot.User{ID: 21}}, input: &telebot.Message{}, data: "Go"}
 		if err := a.Begin(c); err != nil || c.message != "список тегов" {
 			t.Fatalf("начало: %q %v", c.message, err)
 		}
+
 		if err := a.SelectTag(c); err != nil || !strings.Contains(c.message, "Вы выбрали: Go") {
 			t.Fatalf("тег: %q %v", c.message, err)
 		}
+
 		c.input.Text = "/cancel"
 		if err := a.Text(c); err != nil || drafts.found || len(writer.rows) > 0 {
 			t.Fatalf("отмена: %q %v", c.message, err)
