@@ -6,6 +6,7 @@ vendor
 .env*
 etc/config.yml
 etc/config.docker.yml
+etc/mcp_credentials.yml
 migrations/data.sql
 Dockerfile*
 .dockerignore

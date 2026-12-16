@@ -187,7 +187,7 @@ func (s CatalogStore) ChangeQuestion(ctx context.Context, id learner.ID, q int64
 
 		var tagID int64
 		if nextTag != "" {
-			tagID, err = resolveQuestionTag(ctx, tx, nextTag)
+			tagID, _, err = resolveQuestionTag(ctx, tx, nextTag)
 			if err != nil {
 				return err
 			}

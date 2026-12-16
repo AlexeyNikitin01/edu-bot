@@ -41,6 +41,22 @@ services:
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://jaeger:4318/v1/traces"
     restart: unless-stopped
 
+  edu-mcp:
+    profiles: [mcp]
+    build:
+      context: .
+      target: mcp
+    depends_on:
+      - db
+    stdin_open: true
+    volumes:
+      - ./etc/mcp_credentials.yml:/run/edu-mcp/credentials.yml:ro
+    environment:
+      MCP_POSTGRES_DSN: ${MCP_POSTGRES_DSN:-}
+      MCP_CREDENTIALS_FILE: /run/edu-mcp/credentials.yml
+      MCP_ACCESS_TOKEN: ${MCP_ACCESS_TOKEN:-}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://jaeger:4318/v1/traces"
+
   jaeger:
     image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
     ports:

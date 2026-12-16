@@ -33,6 +33,7 @@ type pgCRUD[E, C, O any] struct {
 	expand    func(context.Context, *sql.Tx, E) (E, error)
 	group     func(E) int64
 	needsLock func(O) bool
+	listLimit func(O) int
 	validate  func(context.Context, *sql.Tx, learner.ID, E) error
 }
 
@@ -42,6 +43,7 @@ const (
 	pgCreate pgOperation = iota
 	pgUpdate
 	pgPut
+	pgReplace
 	pgDelete
 )
 
@@ -84,7 +86,14 @@ func (s pgCRUD[E, C, O]) All(ctx context.Context, f ports.Filter[C], o ports.Opt
 	result := make([]E, 0)
 
 	err := s.run(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) error {
-		rows, err := s.query(ctx, tx, f, " ORDER BY e."+s.keyColumn())
+		suffix := " ORDER BY e." + s.keyColumn()
+		if s.listLimit != nil {
+			if limit := s.listLimit(o.Entity); limit > 0 {
+				suffix += fmt.Sprintf(" LIMIT %d", limit)
+			}
+		}
+
+		rows, err := s.query(ctx, tx, f, suffix)
 		if err != nil {
 			return err
 		}
@@ -138,7 +147,7 @@ func (s pgCRUD[E, C, O]) one(ctx context.Context, op pgOperation, f ports.Filter
 	result, err := s.batch(ctx, op, []ports.CRUDItem[E, C, O]{{Filter: f, Entity: e, Opts: o}})
 	if err != nil {
 		var zero E
-		return zero, err
+		return zero, singleCRUDError(err)
 	}
 
 	return result[0], nil
@@ -178,14 +187,14 @@ func (s pgCRUD[E, C, O]) batch(ctx context.Context, op pgOperation, items []port
 
 			result[target.index], err = s.mutate(ctx, tx, op, item, target.id, len(items) > 1)
 			if err != nil {
-				return fmt.Errorf("элемент %d: %w", target.index, err)
+				return &ports.CRUDItemError{Index: target.index, Err: err}
 			}
 		}
 
 		if s.validate != nil {
 			for i, value := range result {
 				if err = s.validate(ctx, tx, items[i].Filter.Scope.LearnerID, value); err != nil {
-					return fmt.Errorf("элемент %d: %w", i, err)
+					return &ports.CRUDItemError{Index: i, Err: err}
 				}
 			}
 		}
@@ -206,11 +215,11 @@ func (s pgCRUD[E, C, O]) targets(ctx context.Context, tx *sql.Tx, op pgOperation
 	for i, item := range items {
 		target, err := s.target(ctx, tx, op, i, item)
 		if err != nil {
-			return nil, fmt.Errorf("элемент %d: %w", i, err)
+			return nil, &ports.CRUDItemError{Index: i, Err: err}
 		}
 
 		if _, ok := seen[target.id]; ok {
-			return nil, fmt.Errorf("элемент %d: %w", i, ports.ErrCRUDConflict)
+			return nil, &ports.CRUDItemError{Index: i, Err: ports.ErrCRUDConflict}
 		}
 
 		seen[target.id] = struct{}{}
@@ -328,7 +337,15 @@ func (s pgCRUD[E, C, O]) mutate(ctx context.Context, tx *sql.Tx, op pgOperation,
 		return current, s.remove(ctx, tx, f.Scope.LearnerID, current)
 	}
 
-	return s.replace(ctx, tx, f.Scope.LearnerID, current, e, item.Opts.Entity, op == pgPut)
+	return s.replace(ctx, tx, f.Scope.LearnerID, current, e, item.Opts.Entity, op == pgPut || op == pgReplace)
+}
+
+func singleCRUDError(err error) error {
+	if item, ok := err.(*ports.CRUDItemError); ok {
+		return fmt.Errorf("элемент %d: %w", item.Index, item.Err)
+	}
+
+	return err
 }
 
 func (s pgCRUD[E, C, O]) create(ctx context.Context, tx *sql.Tx, item ports.CRUDItem[E, C, O], id int64) (E, error) {

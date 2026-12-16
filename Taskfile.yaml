@@ -7,13 +7,23 @@ tasks:
   build:
     desc: Собрать Telegram-бота
     cmds:
-      - mkdir -p bin
       - go build -o bin/edu{{exeExt}} ./cmd
 
   run:
     desc: Запустить бот с локальной конфигурацией
     cmds:
       - go run ./cmd
+
+  build:mcp:
+    desc: Собрать локальный MCP-сервер
+    cmds:
+      - go build -o bin/edu-mcp{{exeExt}} ./cmd/mcp
+
+  run:mcp:
+    desc: Запустить локальный MCP-сервер через stdio
+    silent: true
+    cmds:
+      - go run ./cmd/mcp
 
   test:
     desc: Выполнить тесты без внешних сервисов
@@ -29,6 +39,15 @@ tasks:
         msg: Укажите адрес тестового Redis в TG_BOT_TEST_REDIS_ADDR
     cmds:
       - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations
+
+  test:mcp:integration:
+    desc: Выполнить проверки MCP с отдельной тестовой базой PostgreSQL
+    preconditions:
+      - sh: test -n "$TG_BOT_TEST_POSTGRES_DSN"
+        msg: Укажите адрес отдельной тестовой базы в TG_BOT_TEST_POSTGRES_DSN
+    cmds:
+      - go test -count=1 -v -run '^TestMCP' ./cmd/mcp
+      - go test -count=1 -v -run '^TestMCP' ./internal/... ./migrations
 
   lint:
     desc: Проверить Go-код, зависимости между слоями, пробелы и YAML

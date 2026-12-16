@@ -1,6 +1,6 @@
 # Архитектура TimeClickEducationBot
 
-[README](../README.md) · [Документация проекта](project.md)
+[Оглавление](README.md) · [Сценарии в Telegram](project.md) · [Данные и контракты](data.md)
 
 Приложение использует гексагональную архитектуру. Домен определяет правила работы с вопросами и прогрессом, прикладные сервисы координируют сценарии, а адаптеры связывают их с Telegram, PostgreSQL и Redis. Точка сборки находится в [cmd/main.go](../cmd/main.go).
 
@@ -44,6 +44,17 @@ flowchart TD
 | `Drafts`, `Reservations` | `redis.Drafts`, `redis.Reservations` |
 | `Delivery` | `telegram.Delivery` |
 
+## Карта кода по сценариям
+
+| Событие | Вход | Прикладной сценарий | Хранилище или внешний вызов |
+| --- | --- | --- | --- |
+| Сообщение, кнопка или ответ на опрос | [Контекст](../internal/adapters/telegram/middleware.go), [идентификация](../internal/adapters/telegram/identity.go), [маршруты](../internal/adapters/telegram/router.go) | [enrollment.Service](../internal/application/enrollment/service.go) перед обработчиком события | [Поиск и регистрация учащегося](../internal/adapters/postgres/learner.go) |
+| Создание вопроса или CSV | [Диалог](../internal/adapters/telegram/creation.go), [импорт](../internal/adapters/telegram/import_csv.go) | [catalog.Creation](../internal/application/catalog/creation.go) | [Черновик Redis](../internal/adapters/redis/draft.go), [транзакция записи](../internal/adapters/postgres/create_question.go) |
+| Действие в каталоге | [Telegram-каталог](../internal/adapters/telegram/catalog.go) | [catalog.Management](../internal/application/catalog/manage.go) | [CatalogStore](../internal/adapters/postgres/catalog.go), [CRUD тега](../internal/adapters/postgres/tag_crud.go) |
+| Время отправки карточки | [Планировщик](../internal/adapters/scheduler/worker.go) | [study.Dispatch](../internal/application/study/dispatch.go) | [Подбор в PostgreSQL](../internal/adapters/postgres/review.go), [резерв Redis](../internal/adapters/redis/reservation.go), [отправка в Telegram](../internal/adapters/telegram/review.go) |
+| Оценка, «Дальше» или старый опрос | [Telegram-повторение](../internal/adapters/telegram/review.go) | [study.Review](../internal/application/study/review.go) | [Прогресс](../internal/adapters/postgres/review.go), [резерв Redis](../internal/adapters/redis/reservation.go) |
+| Выбор или оценка задачи | [Telegram-практика](../internal/adapters/telegram/tasks.go) | [study.Practice](../internal/application/study/practice.go) | [Подбор по тегу](../internal/adapters/postgres/practice.go), [запись оценки](../internal/adapters/postgres/review.go) |
+
 ## Как выполняются сценарии
 
 ### Создание карточки
@@ -52,10 +63,10 @@ Telegram передаёт введённые значения в `catalog.Creati
 
 ### Автоматическая выдача и оценка
 
-1. Планировщик вызывает `study.Dispatch.Run` с интервалом 2 секунды. PostgreSQL возвращает учащихся с доступными карточками, затем диспетчер выбирает карточку для каждого учащегося.
+1. Планировщик вызывает `study.Dispatch.Run` по таймеру с интервалом 2 секунды. PostgreSQL возвращает учащихся с доступными карточками, затем диспетчер обрабатывает их с параллелизмом до восьми. Для учащегося без резерва он случайно выбирает одну подходящую карточку с наступившим сроком.
 2. Перед отправкой диспетчер атомарно создаёт в Redis резерв с идентификатором вопроса и токеном владельца. Уже существующий резерв блокирует новую автоматическую выдачу этому учащемуся.
 3. `telegram.Delivery` отправляет карточку со скрытым ответом. При подтверждённом отказе резерв снимается, при неопределённом результате сохраняется до освобождения или истечения TTL.
-4. При оценке карточки с токеном `study.Review` сверяет его и идентификатор вопроса с текущим резервом. PostgreSQL блокирует строку прогресса в транзакции, а домен рассчитывает новое состояние. После успешной записи сервис запоминает результат для дедупликации событий в памяти процесса и пытается снять соответствующий резерв.
+4. При оценке карточки с токеном `study.Review` сверяет его и идентификатор вопроса с текущим резервом. PostgreSQL блокирует строку прогресса в транзакции, а домен рассчитывает новое состояние. После успешной записи сервис сохраняет результат для повторной обработки события в памяти процесса, в пределах последних 4096 событий с идентификатором, и пытается снять соответствующий резерв.
 
 ### Ручная практика
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -68,7 +69,7 @@ type Recorder struct {
 	duration   *prometheus.HistogramVec
 }
 
-func newRecorder(tracer trace.Tracer) *Recorder {
+func NewRecorder(tracer trace.Tracer) *Recorder {
 	registry := prometheus.NewRegistry()
 	labels := []string{"operation", "outcome"}
 	operations := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -94,6 +95,29 @@ func (r *Recorder) For(operation Operation) func(context.Context, func(context.C
 
 func (r *Recorder) Observe(ctx context.Context, operation Operation, call func(context.Context) error) error {
 	return r.observe(ctx, nameOf(operation), call)
+}
+
+func (r *Recorder) ForMCP(tool string) func(context.Context, func(context.Context) error) error {
+	group, action, _ := strings.Cut(tool, "_")
+	name := "mcp.unknown"
+
+	switch action {
+	case "create", "get", "all", "update", "put", "delete", "update_many", "put_many":
+		switch group {
+		case "questions":
+			name = "mcp.question." + action
+		case "tasks":
+			name = "mcp.task." + action
+		case "tags":
+			if action == "create" {
+				name = "mcp.tag.create"
+			}
+		}
+	}
+
+	return func(ctx context.Context, call func(context.Context) error) error {
+		return r.observe(ctx, name, call)
+	}
 }
 
 func (r *Recorder) observe(ctx context.Context, name string, call func(context.Context) error) error {
@@ -140,7 +164,7 @@ func Start(ctx context.Context, metricsAddr, tracesURL string, onServerError fun
 
 	provider := sdktrace.NewTracerProvider(options...)
 
-	result := &Runtime{Recorder: newRecorder(provider.Tracer("bot")), provider: provider}
+	result := &Runtime{Recorder: NewRecorder(provider.Tracer("bot")), provider: provider}
 	if metricsAddr == "" {
 		return result, nil
 	}

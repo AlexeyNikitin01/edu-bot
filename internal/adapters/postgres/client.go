@@ -24,7 +24,11 @@ func Connect(ctx context.Context, cfg *config.PG) (*sql.DB, error) {
 		dsn.WriteString(field + "='" + value.Replace(values[i]) + "' ")
 	}
 
-	db, err := sql.Open("postgres", dsn.String())
+	return ConnectDSN(ctx, dsn.String())
+}
+
+func ConnectDSN(ctx context.Context, dsn string) (*sql.DB, error) {
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
 	}

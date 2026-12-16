@@ -13,6 +13,7 @@ type CRUDResource uint8
 const (
 	CRUDTag CRUDResource = iota + 1
 	CRUDDraft
+	CRUDQuestion
 )
 
 func (resource CRUDResource) name() string {
@@ -21,6 +22,8 @@ func (resource CRUDResource) name() string {
 		return "postgres.tag"
 	case CRUDDraft:
 		return "redis.draft"
+	case CRUDQuestion:
+		return "postgres.question"
 	default:
 		return "crud"
 	}
@@ -60,6 +63,8 @@ func sourceName(source ports.CRUDSource) string {
 		return "catalog"
 	case ports.CRUDSourceDraft:
 		return "draft"
+	case ports.CRUDSourceMCP:
+		return "mcp"
 	default:
 		return ""
 	}

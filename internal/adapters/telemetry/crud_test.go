@@ -44,7 +44,7 @@ func (p crudProbe[E, C, O]) PutMany(ctx context.Context, items []ports.CRUDItem[
 	return []E{items[0].Entity, items[1].Entity}, p.many(ctx, "PutMany", items)
 }
 
-func runCRUDDecorator[E, C, O any](t *testing.T, resource CRUDResource, entity E, criteria C, entityOpts O) {
+func runCRUDDecorator[E, C, O any](t *testing.T, resource CRUDResource, entity E, criteria C, entityOpts O, source ports.CRUDSource, sourceLabel string) {
 	t.Helper()
 
 	mem := tracetest.NewSpanRecorder()
@@ -53,13 +53,13 @@ func runCRUDDecorator[E, C, O any](t *testing.T, resource CRUDResource, entity E
 	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
 
 	tracer := provider.Tracer("crud")
-	recorder := newRecorder(tracer)
+	recorder := NewRecorder(tracer)
 
 	ctx, parent := tracer.Start(t.Context(), "parent")
 	defer parent.End()
 
 	filter := ports.Filter[C]{Scope: ports.CRUDScope{LearnerID: 151}, Criteria: criteria}
-	opts := ports.Opts[O]{Entity: entityOpts, Repository: ports.RepositoryOpts{LockForUpdate: true}, Decorator: ports.DecoratorOpts{Source: ports.CRUDSourceCatalog}}
+	opts := ports.Opts[O]{Entity: entityOpts, Repository: ports.RepositoryOpts{LockForUpdate: true}, Decorator: ports.DecoratorOpts{Source: source}}
 	items := []ports.CRUDItem[E, C, O]{{Filter: filter, Entity: entity, Opts: opts}, {Filter: filter, Entity: entity}}
 	observedOperations := make([]string, 0, 8)
 	sentinel := fmt.Errorf("контроль: %w", ports.ErrCRUDNotFound)
@@ -149,7 +149,7 @@ func runCRUDDecorator[E, C, O any](t *testing.T, resource CRUDResource, entity E
 			t.Fatalf("связь сегментов %s", inner.Name())
 		}
 
-		want := "catalog"
+		want := sourceLabel
 		if index >= 12 {
 			want = "mixed"
 		}
@@ -170,10 +170,13 @@ func runCRUDDecorator[E, C, O any](t *testing.T, resource CRUDResource, entity E
 
 func TestCRUDDecorator(t *testing.T) {
 	t.Run("тег", func(t *testing.T) {
-		runCRUDDecorator(t, CRUDTag, "значение", ports.TagCriteria{ID: 5}, ports.TagOpts{TogglePaused: true})
+		runCRUDDecorator(t, CRUDTag, "значение", ports.TagCriteria{ID: 5}, ports.TagOpts{TogglePaused: true}, ports.CRUDSourceCatalog, "catalog")
 	})
 	t.Run("черновик", func(t *testing.T) {
-		runCRUDDecorator(t, CRUDDraft, ports.Draft{Step: ports.TagStep}, ports.DraftCriteria{LearnerID: 151}, ports.DraftOpts{})
+		runCRUDDecorator(t, CRUDDraft, ports.Draft{Step: ports.TagStep}, ports.DraftCriteria{LearnerID: 151}, ports.DraftOpts{}, ports.CRUDSourceCatalog, "catalog")
+	})
+	t.Run("карточка MCP", func(t *testing.T) {
+		runCRUDDecorator(t, CRUDQuestion, "карточка", ports.QuestionCriteria{ID: 5}, ports.QuestionOpts{}, ports.CRUDSourceMCP, "mcp")
 	})
 }
 

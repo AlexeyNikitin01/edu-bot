@@ -159,7 +159,7 @@ func TestObserveSignals(t *testing.T) {
 
 			t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 
-			r := newRecorder(tp.Tracer("test"))
+			r := NewRecorder(tp.Tracer("test"))
 			ctx, parent := tp.Tracer("test").Start(context.Background(), "parent")
 			err := r.Observe(ctx, Identify, func(ctx context.Context) error {
 				if got := trace.SpanContextFromContext(ctx); !got.IsValid() || got.TraceID() != parent.SpanContext().TraceID() || got.SpanID() == parent.SpanContext().SpanID() {

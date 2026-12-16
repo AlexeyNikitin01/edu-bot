@@ -3,10 +3,11 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"fmt"
 
 	"bot/internal/domain/progress"
 	"bot/internal/domain/question"
+	"bot/internal/ports"
 )
 
 type transactions interface {
@@ -25,7 +26,7 @@ func NewQuestionWriter(db transactions, observe func(context.Context, func(conte
 func (w QuestionWriter) Create(ctx context.Context, tag string, build func(int64) (question.State, progress.State, error)) error {
 	call := func(ctx context.Context) error {
 		return withCRUDTransaction(ctx, w.db, nil, func(tx *sql.Tx) error {
-			tagID, err := resolveQuestionTag(ctx, tx, tag)
+			tagID, _, err := resolveQuestionTag(ctx, tx, tag)
 			if err != nil {
 				return err
 			}
@@ -45,9 +46,9 @@ func (w QuestionWriter) Create(ctx context.Context, tag string, build func(int64
 	return w.observe(ctx, call)
 }
 
-func resolveQuestionTag(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
+func resolveQuestionTag(ctx context.Context, tx *sql.Tx, name string) (int64, bool, error) {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", name); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	var (
@@ -60,17 +61,17 @@ func resolveQuestionTag(ctx context.Context, tx *sql.Tx, name string) (int64, er
 		FROM (SELECT id FROM tags WHERE tag = $1 AND deleted_at IS NULL LIMIT 2) found
 	`, name).Scan(&id, &duplicates)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 
 	switch duplicates {
 	case 0:
 		err = tx.QueryRowContext(ctx, "INSERT INTO tags (tag) VALUES ($1) RETURNING id", name).Scan(&id)
 	case 2:
-		err = errors.New("название тега неоднозначно")
+		err = fmt.Errorf("название тега неоднозначно: %w", ports.ErrCRUDAmbiguous)
 	}
 
-	return id, err
+	return id, duplicates == 0 && err == nil, err
 }
 
 func insertQuestion(ctx context.Context, tx *sql.Tx, entity question.State, state progress.State) error {

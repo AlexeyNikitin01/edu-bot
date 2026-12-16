@@ -38,3 +38,12 @@ func Up(ctx context.Context, db *sql.DB) error {
 
 	return nil
 }
+
+func CheckMCPSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT learner_id, client_key, question_id FROM mcp_card_keys LIMIT 0")
+	if err != nil {
+		return err
+	}
+
+	return rows.Close()
+}

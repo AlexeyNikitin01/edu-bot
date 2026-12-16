@@ -42,6 +42,7 @@ const (
 	CRUDSourceDefault CRUDSource = iota
 	CRUDSourceCatalog
 	CRUDSourceDraft
+	CRUDSourceMCP
 )
 
 type DecoratorOpts struct {

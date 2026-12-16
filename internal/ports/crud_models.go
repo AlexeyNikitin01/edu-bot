@@ -29,11 +29,28 @@ type TagOpts struct {
 }
 
 type QuestionCriteria struct {
-	ID    int64
-	TagID int64
+	ID        int64
+	TagID     int64
+	Kind      question.Kind
+	AfterID   int64
+	ClientKey string
 }
 
-type QuestionOpts struct{}
+const QuestionClientKeyPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
+type QuestionFields uint8
+
+const (
+	QuestionText QuestionFields = 1 << iota
+	QuestionTag
+	QuestionAnswers
+)
+
+type QuestionOpts struct {
+	Limit       int
+	PatchFields QuestionFields
+	NewTagName  string
+}
 
 type AnswerCriteria struct {
 	ID         int64

@@ -11,14 +11,19 @@ import (
 	"bot/internal/ports"
 )
 
-func NewQuestionCRUD(db transactions) pgCRUD[question.State, ports.QuestionCriteria, ports.QuestionOpts] {
-	return pgCRUD[question.State, ports.QuestionCriteria, ports.QuestionOpts]{
+func NewQuestionCRUD(db transactions) questionCRUD {
+	store := pgCRUD[question.State, ports.QuestionCriteria, ports.QuestionOpts]{
 		db: db, table: "questions", lockAlias: "e",
-		selectSQL: "SELECT e.id,e.tag_id,e.question,e.is_task FROM questions e JOIN tags t ON t.id=e.tag_id WHERE e.deleted_at IS NULL AND t.deleted_at IS NULL AND ($2::bigint=0 OR e.id=$2) AND ($3::bigint=0 OR e.tag_id=$3) AND EXISTS (SELECT 1 FROM users_questions own WHERE own.question_id=e.id AND own.user_id=$1 AND own.deleted_at IS NULL)",
+		selectSQL: `SELECT e.id,e.tag_id,e.question,e.is_task FROM questions e
+			JOIN tags t ON t.id=e.tag_id WHERE e.deleted_at IS NULL AND t.deleted_at IS NULL
+			AND ($2::bigint=0 OR e.id=$2) AND ($3::bigint=0 OR e.tag_id=$3)
+			AND ($4::smallint=0 OR e.is_task=($4::smallint=2)) AND ($5::bigint=0 OR e.id>$5)
+			AND EXISTS (SELECT 1 FROM users_questions own WHERE own.question_id=e.id AND own.user_id=$1 AND own.deleted_at IS NULL)`,
 		criteria: func(c ports.QuestionCriteria) pgCriteria {
-			return pgCriteria{id: c.ID, extra: []any{c.TagID}, narrowed: c.ID != 0 || c.TagID != 0}
+			return pgCriteria{id: c.ID, extra: []any{c.TagID, int(c.Kind), c.AfterID}, narrowed: c.ID != 0 || c.TagID != 0}
 		},
-		identity: func(e question.State) int64 { return e.ID },
+		listLimit: func(o ports.QuestionOpts) int { return o.Limit },
+		identity:  func(e question.State) int64 { return e.ID },
 		scan: func(rows *sql.Rows) (question.State, error) {
 			var (
 				e    question.State
@@ -36,6 +41,8 @@ func NewQuestionCRUD(db transactions) pgCRUD[question.State, ports.QuestionCrite
 		},
 		expand: expandQuestionCRUD, insert: insertQuestionRecord, replace: replaceQuestionRecord, remove: deleteQuestionRecord,
 	}
+
+	return questionCRUD{pgCRUD: store}
 }
 
 func expandQuestionCRUD(ctx context.Context, tx *sql.Tx, e question.State) (question.State, error) {
@@ -68,12 +75,27 @@ func requireQuestionTag(ctx context.Context, tx *sql.Tx, owner learner.ID, id in
 	return err
 }
 
-func insertQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, id int64, e question.State, _ ports.QuestionOpts) (question.State, error) {
+func insertQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, id int64, e question.State, opts ports.QuestionOpts) (question.State, error) {
 	if e.Deleted {
 		return e, question.ErrInvalidQuestion
 	}
 
-	if err := requireQuestionTag(ctx, tx, owner, e.TagID); err != nil {
+	if opts.NewTagName != "" {
+		if e.TagID != 0 {
+			return e, ports.ErrCRUDInvalid
+		}
+
+		tagID, created, err := resolveQuestionTag(ctx, tx, opts.NewTagName)
+		if err != nil {
+			return e, err
+		}
+
+		if !created {
+			return e, ports.ErrCRUDConflict
+		}
+
+		e.TagID = tagID
+	} else if err := requireQuestionTag(ctx, tx, owner, e.TagID); err != nil {
 		return e, err
 	}
 
@@ -99,9 +121,13 @@ func insertQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, id 
 	return e, err
 }
 
-func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, old, e question.State, _ ports.QuestionOpts, full bool) (question.State, error) {
+func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, old, e question.State, opts ports.QuestionOpts, full bool) (question.State, error) {
 	if e.Deleted {
 		return e, question.ErrInvalidQuestion
+	}
+
+	if opts.PatchFields != 0 {
+		e = mergeQuestionPatch(old, e, opts.PatchFields)
 	}
 
 	if e.TagID != old.TagID {
@@ -115,7 +141,13 @@ func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, ol
 		e.Answers = old.Answers
 	}
 
-	e, err := saveQuestionAnswers(ctx, tx, old, e)
+	var err error
+	if opts.PatchFields != 0 && opts.PatchFields&ports.QuestionAnswers == 0 {
+		_, err = question.Restore(e)
+	} else {
+		e, err = saveQuestionAnswers(ctx, tx, old, e)
+	}
+
 	if err != nil {
 		return e, err
 	}
@@ -123,6 +155,22 @@ func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, ol
 	_, err = tx.ExecContext(ctx, "UPDATE questions SET tag_id=$2,question=$3,is_task=$4,updated_at=now() WHERE id=$1", e.ID, e.TagID, e.Text, e.Kind == question.Task)
 
 	return e, err
+}
+
+func mergeQuestionPatch(current, patch question.State, fields ports.QuestionFields) question.State {
+	if fields&ports.QuestionText != 0 {
+		current.Text = patch.Text
+	}
+
+	if fields&ports.QuestionTag != 0 {
+		current.TagID = patch.TagID
+	}
+
+	if fields&ports.QuestionAnswers != 0 {
+		current.Answers = patch.Answers
+	}
+
+	return current
 }
 
 func saveQuestionAnswers(ctx context.Context, tx *sql.Tx, old, e question.State) (question.State, error) {
