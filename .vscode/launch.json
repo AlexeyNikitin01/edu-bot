@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Telegram-бот (локально)",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "CONFIG_PATH": "${workspaceFolder}/etc/config.yml",
+        "GOTOOLCHAIN": "go1.27.5+auto"
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - govet
+    - staticcheck
+    - wsl_v5
+  settings:
+    depguard:
+      rules:
+        domain:
+          list-mode: strict
+          files:
+            - "**/internal/domain/{*.go,**/*.go}"
+          allow:
+            - $gostd
+            - bot/internal/domain/
+        ports:
+          list-mode: strict
+          files:
+            - "**/internal/ports/{*.go,**/*.go}"
+          allow:
+            - $gostd
+            - bot/internal/domain/
+            - bot/internal/ports$
+        application:
+          list-mode: strict
+          files:
+            - "**/internal/application/{*.go,**/*.go}"
+          allow:
+            - $gostd
+            - bot/internal/application/
+            - bot/internal/domain/
+            - bot/internal/ports$
+
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: false
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
