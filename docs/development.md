@@ -51,7 +51,7 @@ task test:integration
 | --- | --- | --- |
 | Интервалы и счётчики | [Домен прогресса](../internal/domain/progress) | `go test ./internal/domain/progress ./internal/application/study` |
 | Кнопка, сообщение, маршрут Telegram | [Маршруты](../internal/adapters/telegram/router.go) и соответствующий обработчик | `go test ./internal/adapters/telegram` |
-| Создание, редактирование и CSV | [Прикладной каталог](../internal/application/catalog) и [разбор CSV](../internal/adapters/telegram/import_csv.go) | `go test ./internal/application/catalog ./internal/adapters/telegram` |
+| Создание, поиск и редактирование | [Прикладной каталог](../internal/application/catalog) и [поиск в Telegram](../internal/adapters/telegram/browse.go) | `go test ./internal/application/catalog ./internal/adapters/telegram` |
 | Подбор и оценка карточек | [Прикладное обучение](../internal/application/study), [выдача](../internal/adapters/postgres/review.go) и [практика](../internal/adapters/postgres/practice.go) | `go test ./internal/application/study` и `task test:integration` при изменении запросов |
 | Хранение и миграции | [Порты](../internal/ports), [адаптеры](../internal/adapters) и [миграции](../migrations) | `task test:integration` |
 

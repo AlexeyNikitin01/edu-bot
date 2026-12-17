@@ -8,7 +8,7 @@ import (
 	"bot/internal/domain/learner"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 func Identity(base context.Context, service ports.Identifier, observe func(context.Context, func(context.Context) error) error) telebot.MiddlewareFunc {
@@ -40,13 +40,13 @@ func Identity(base context.Context, service ports.Identifier, observe func(conte
 			})
 			switch {
 			case errors.Is(err, enrollment.ErrBlocked):
-				return c.Send("ВЫ ЗАБЛОКИРОВАНЫ!")
+				return c.Send("Доступ к боту отключён.")
 			case errors.Is(err, enrollment.ErrChatRequired):
-				return c.Reply("Произошла ошибка при авторизации: пустой чат")
+				return c.Reply("Откройте личный чат с ботом и отправьте /start.")
 			case errors.Is(err, enrollment.ErrRegistration):
-				return c.Reply("Произошла ошибка при авторизации: невозможно создать или обновить пользователя")
+				return c.Reply("Не получилось сохранить ваш профиль. Попробуйте открыть меню через /start позже.")
 			case err != nil:
-				return c.Reply("Произошла ошибка при авторизации: невозможно получить пользователя")
+				return c.Reply("Не получилось загрузить ваш профиль. Попробуйте снова чуть позже.")
 			}
 
 			c.Set("user", person)

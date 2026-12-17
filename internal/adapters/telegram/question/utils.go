@@ -6,18 +6,9 @@ import (
 	"time"
 )
 
-func EscapeMarkdown(text string) string {
-	specialChars := []string{"_", "*", "[", "]", "(", ")", "~", "`", ">", "#", "+", "-", "=", "|", "{", "}", ".", "!"}
-	for _, char := range specialChars {
-		text = strings.ReplaceAll(text, char, "\\"+char)
-	}
-
-	return text
-}
-
 func TimeLeft(duration time.Duration) string {
 	if duration < 0 {
-		return "готов"
+		return "уже можно"
 	}
 
 	var timeParts []string

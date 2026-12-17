@@ -20,12 +20,11 @@ const (
 	MAX_PAGE_SIZE     = 50
 
 	// Тексты для кнопок и сообщений пагинации
-	PAGINATION_PREV_TEXT   = "⬅️ Назад"
-	PAGINATION_NEXT_TEXT   = "Вперед ➡️"
+	PAGINATION_PREV_TEXT   = "← Назад"
+	PAGINATION_NEXT_TEXT   = "Дальше →"
 	PAGINATION_INFO_TEXT   = "info"
-	NO_TAGS_TEXT           = "📭 Нет тегов"
+	NO_TAGS_TEXT           = "Как добавить тег"
 	PAGINATION_INFO_FORMAT = "%d/%d"
-	INLINE_NAME_DELETE     = "🗑️"
 
 	// Эмодзи и символы
 	EMOJI_BELL      = "🔔"
@@ -38,14 +37,14 @@ const (
 
 	// Форматы сообщений
 	PAGINATION_MESSAGE_FORMAT     = "%s\n\n%s"
-	PAGINATION_INFO_FULL_FORMAT   = "📄 Страница %d из %d | Всего тегов: %d"
+	PAGINATION_INFO_FULL_FORMAT   = "Страница %d из %d · Тегов: %d"
 	PAGINATION_INFO_SIMPLE_FORMAT = "📊 Всего тегов: %d"
 
 	// Сообщения по умолчанию
-	MSG_LIST_TAGS = "📚 Список тегов:"
+	MSG_LIST_TAGS = "Мои вопросы"
 
 	// Сообщения для добавления/редактирования тегов
 	MSG_ADD_TAG              = "🏷 Введите свой тэг или выберите из списка, или нажмите /cancel для отмены: "
-	MSG_EDIT_TAG_BY_QUESTION = "Выберите или введите свой тэг или нажмите /cancel для отмены: "
+	MSG_EDIT_TAG_BY_QUESTION = "Выберите тег из списка или отправьте новое название.\n\nЧтобы выйти, отправьте /cancel."
 	MSG_SUCCESS_UPDATE_TAG   = "Тэг обновлен"
 )

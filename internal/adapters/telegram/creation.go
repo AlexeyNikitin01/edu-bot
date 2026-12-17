@@ -3,29 +3,30 @@ package telegram
 import (
 	"context"
 	"errors"
-	"io"
+	"html"
 	"strings"
 
 	"bot/internal/adapters/telegram/menu"
 	"bot/internal/adapters/telegram/question"
 	"bot/internal/application/catalog"
 	"bot/internal/domain/learner"
+	domainquestion "bot/internal/domain/question"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 type Catalog struct {
-	creation          *catalog.Creation
-	manage            *catalog.Management
-	manageObserve     func(context.Context, func(context.Context) error) error
-	showTags          telebot.HandlerFunc
-	create, importing func(context.Context, func(context.Context) error) error
-	openFile          func(telebot.Context) (io.ReadCloser, error)
+	creation      *catalog.Creation
+	manage        *catalog.Management
+	manageObserve func(context.Context, func(context.Context) error) error
+	showTags      telebot.HandlerFunc
+	create        func(context.Context, func(context.Context) error) error
+	browse        *browseSessions
 }
 
-func NewCatalog(creation *catalog.Creation, showTags telebot.HandlerFunc, create, importing func(context.Context, func(context.Context) error) error) Catalog {
-	return Catalog{creation: creation, showTags: showTags, create: create, importing: importing, openFile: openDocument}
+func NewCatalog(creation *catalog.Creation, showTags telebot.HandlerFunc, create func(context.Context, func(context.Context) error) error) Catalog {
+	return Catalog{creation: creation, showTags: showTags, create: create, browse: &browseSessions{states: make(map[learner.ID]browseState)}}
 }
 
 func (a Catalog) Draft(c telebot.Context) (ports.Draft, bool, error) {
@@ -40,7 +41,7 @@ func (a Catalog) Begin(c telebot.Context) error {
 		return a.draftError(c, 0, err)
 	}
 
-	if err := c.Send("Создание вопроса: ", &telebot.ReplyMarkup{RemoveKeyboard: true}); err != nil {
+	if err := c.Send("➕ <b>Новый вопрос</b>\n<i>Шаг 1 из 3</i>", telebot.ModeHTML, &telebot.ReplyMarkup{RemoveKeyboard: true}); err != nil {
 		return err
 	}
 
@@ -90,12 +91,12 @@ func (a Catalog) advance(c telebot.Context, text string, tagButton bool) error {
 
 		if tagButton {
 			_ = c.Delete()
-			message = "Вы выбрали: " + strings.TrimSpace(text) + "\n" + message
+			message = "Тег: <i>" + html.EscapeString(strings.TrimSpace(text)) + "</i>" + "\n\n" + message
 		}
 
-		return c.Send(message, &telebot.ReplyMarkup{RemoveKeyboard: true})
+		return c.Send(message, telebot.ModeHTML, &telebot.ReplyMarkup{RemoveKeyboard: true})
 	case ports.AnswerStep:
-		return c.Send(question.MSG_ADD_CORRECT_ANSWER, &telebot.ReplyMarkup{RemoveKeyboard: true})
+		return c.Send(question.MSG_ADD_CORRECT_ANSWER, telebot.ModeHTML, &telebot.ReplyMarkup{RemoveKeyboard: true})
 	case ports.CompleteStep:
 		return c.Send(question.MSG_SUCCESS, menu.BtnsMenu())
 	}
@@ -105,19 +106,21 @@ func (a Catalog) advance(c telebot.Context, text string, tagButton bool) error {
 
 func (a Catalog) draftError(c telebot.Context, step ports.Step, err error) error {
 	switch {
+	case errors.Is(err, domainquestion.ErrTextTooLong):
+		return c.Send(domainquestion.ErrTextTooLong.Error() + " Отправьте сокращённый текст.")
 	case errors.Is(err, catalog.ErrDraftCleanup):
-		return c.Send(question.MSG_SUCCESS+"\nЧерновик можно закрыть командой /cancel.", menu.BtnsMenu())
+		return c.Send(question.MSG_SUCCESS+"\nЧтобы закрыть черновик, отправьте /cancel.", menu.BtnsMenu())
 	case errors.Is(err, ports.ErrSaveUnknown):
-		return c.Send("Проверьте карточку в списке по тегу. Закройте черновик командой /cancel перед повторным созданием.", menu.BtnsMenu())
+		return c.Send("Сохранение не подтвердилось. Проверьте карточку в разделе «Мои вопросы». Если её там нет, отправьте /cancel и создайте вопрос заново.", menu.BtnsMenu())
 	case errors.Is(err, catalog.ErrNoDraft):
-		return c.Send("❌ Черновик не найден. Начните создание вопроса заново.", menu.BtnsMenu())
+		return c.Send("Черновик больше недоступен. Нажмите «Новый вопрос», чтобы начать заново.", menu.BtnsMenu())
 	case errors.Is(err, catalog.ErrWrongStep):
-		return c.Send("Это действие недоступно на текущем шаге черновика.")
+		return c.Send("Продолжите с текущего шага или отправьте /cancel, чтобы начать заново.")
 	case errors.Is(err, catalog.ErrEmptyInput) && step == ports.TagStep:
 		return a.showTags(c)
 	case errors.Is(err, catalog.ErrEmptyInput):
-		return c.Send("Введите непустое значение.")
+		return c.Send("Отправьте текст, чтобы продолжить.")
 	default:
-		return c.Send("Не удалось выполнить действие. Повторите попытку.")
+		return c.Send("Не получилось сохранить изменения. Попробуйте ещё раз.")
 	}
 }

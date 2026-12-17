@@ -1,36 +1,43 @@
 package telegram
 
 import (
-	"strings"
-
 	"bot/internal/adapters/telegram/menu"
 	"bot/internal/adapters/telegram/question"
 	"bot/internal/adapters/telegram/tags"
 	"bot/internal/adapters/telegram/task"
 	catalogapp "bot/internal/application/catalog"
+	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 func routers(b *telebot.Bot, catalog Catalog, review Review, practice Tasks) {
-	setupCommandHandlers(b)
+	setupCommandHandlers(b, catalog)
 	questionHandlerCRUD(b, catalog, review, practice)
 	tagHandlersCRUD(b, catalog)
 	setupEditHandlers(b, catalog)
 	setupTaskHandlers(b, practice)
-	setupContentHandlers(b, catalog, review)
+	b.Handle(telebot.OnPollAnswer, review.Poll)
+	b.Handle("/search", catalog.searchCommand)
+	b.Handle(&telebot.InlineButton{Unique: browseStart}, catalog.browseFromButton)
+	b.Handle(&telebot.InlineButton{Unique: browseAction}, catalog.handleBrowse)
+	b.Handle(&telebot.InlineButton{Unique: browseQuestionAction}, catalog.changeBrowseQuestion)
 }
 
-func setupCommandHandlers(b *telebot.Bot) {
+func setupCommandHandlers(b *telebot.Bot, catalog Catalog) {
 	b.Handle(question.CMD_START, func(ctx telebot.Context) error {
-		return ctx.Send(question.MSG_GRETING, menu.BtnsMenu())
+		catalog.stopBrowseInput(ctx)
+		return ctx.Send(question.MSG_GRETING, telebot.ModeHTML, menu.BtnsMenu())
 	})
 }
 
 func questionHandlerCRUD(b *telebot.Bot, catalog Catalog, review Review, practice Tasks) {
 	// Создание вопросов
-	b.Handle(telebot.OnText, processBtnsMenu(catalog, review, practice))
-	b.Handle(question.CMD_CANCEL, catalog.Cancel)
+	b.Handle(telebot.OnText, processBtnsMenu(catalog, review))
+	b.Handle(question.CMD_CANCEL, func(c telebot.Context) error {
+		catalog.stopBrowseInput(c)
+		return catalog.Cancel(c)
+	})
 	b.Handle(&telebot.InlineButton{Unique: tags.INLINE_SELECT_TAG}, catalog.SelectTag)
 	b.Handle(&telebot.InlineButton{Unique: SelectTagID}, catalog.PickTagID)
 
@@ -91,6 +98,7 @@ func setupEditHandlers(b *telebot.Bot, catalog Catalog) {
 func setupTaskHandlers(b *telebot.Bot, practice Tasks) {
 	b.Handle(&telebot.InlineButton{Unique: question.INLINE_BTN_TASK_BY_TAG}, practice.Next(false))
 	b.Handle(&telebot.InlineButton{Unique: PracticeTopic}, practice.Next(true))
+	b.Handle(&telebot.InlineButton{Unique: practiceCard}, practice.Open)
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_REMEMBER_HIGH_TASK}, practice.Rate(true))
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_FORGOT_HIGH_TASK}, practice.Rate(false))
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_NEXT_TASK}, practice.Next(false))
@@ -101,12 +109,7 @@ func setupTaskHandlers(b *telebot.Bot, practice Tasks) {
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_BTN_DELETE_TASK_AFTER_POLL}, practice.Drop)
 }
 
-func setupContentHandlers(b *telebot.Bot, catalog Catalog, review Review) {
-	b.Handle(telebot.OnDocument, catalog.Import)
-	b.Handle(telebot.OnPollAnswer, review.Poll)
-}
-
-func processBtnsMenu(catalog Catalog, review Review, practice Tasks) func(telebot.Context) error {
+func processBtnsMenu(catalog Catalog, review Review) func(telebot.Context) error {
 	return func(ctxBot telebot.Context) error {
 		if ctxBot.Sender() == nil {
 			return ctxBot.Send(menu.MSG_WRONG_BTN, menu.BtnsMenu())
@@ -125,24 +128,24 @@ func processBtnsMenu(catalog Catalog, review Review, practice Tasks) func(telebo
 			return catalog.Text(ctxBot)
 		}
 
-		text := ctxBot.Text()
-
-		if strings.Contains(text, ";") && len(strings.Split(text, ";")) >= 3 {
-			return catalog.Import(ctxBot)
-		}
-
 		switch ctxBot.Text() {
-		case menu.BTN_ADD_QUESTION:
+		case menu.BTN_ADD_QUESTION, "➕ Вопрос":
+			catalog.stopBrowseInput(ctxBot)
 			return catalog.Begin(ctxBot)
-		case menu.BTN_MANAGMENT_QUESTION:
+		case menu.BTN_MANAGMENT_QUESTION, "📚 Управление":
+			catalog.stopBrowseInput(ctxBot)
 			return catalog.TagList(ctxBot)
-		case menu.BTN_ADD_CSV:
-			return ctxBot.Send(question.MSG_CSV, telebot.ModeHTML)
-		case menu.BTN_NEXT_TASK:
-			return practice.Topics(ctxBot)
-		case menu.BTN_NEXT_QUESTION:
+		case menu.BTN_SEARCH:
+			return catalog.startBrowse(ctxBot, ports.BrowseTags)
+		case menu.BTN_NEXT_TASK, "🧐Получить задачу":
+			return catalog.startBrowse(ctxBot, ports.BrowseTaskTags)
+		case menu.BTN_NEXT_QUESTION, "🔁 Повторить", "🌀 Дальше":
+			catalog.stopBrowseInput(ctxBot)
 			return review.Next(ctxBot)
 		default:
+			if handled, err := catalog.browseText(ctxBot); handled {
+				return err
+			}
 			return ctxBot.Send(menu.MSG_WRONG_BTN, menu.BtnsMenu())
 		}
 	}

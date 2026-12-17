@@ -12,7 +12,10 @@ import (
 	"bot/internal/ports"
 )
 
-var ErrDeliveryUnknown = errors.New("результат доставки неизвестен")
+var (
+	ErrDeliveryUnknown = errors.New("результат доставки неизвестен")
+	ErrCardPending     = errors.New("карточка уже ожидает ответа")
+)
 
 type Dispatch struct {
 	cards        ports.DueCards
@@ -44,7 +47,7 @@ func (d Dispatch) Run(ctx context.Context) error {
 	for range min(8, len(ids)) {
 		workers.Go(func() {
 			for id := range jobs {
-				if err := d.send(ctx, id, now); err != nil {
+				if _, err := d.send(ctx, id, now, false); err != nil && !errors.Is(err, ErrCardPending) {
 					failures.Lock()
 					result = errors.Join(result, err)
 					failures.Unlock()
@@ -68,45 +71,67 @@ feed:
 	return errors.Join(result, ctx.Err())
 }
 
-func (d Dispatch) send(ctx context.Context, id learner.ID, now time.Time) error {
+func (d Dispatch) SendDue(ctx context.Context, id learner.ID) (bool, error) {
+	return d.send(ctx, id, d.now(), false)
+}
+
+func (d Dispatch) SendNext(ctx context.Context, id learner.ID) (bool, error) {
+	return d.send(ctx, id, d.now(), true)
+}
+
+func (d Dispatch) send(ctx context.Context, id learner.ID, now time.Time, replacePending bool) (bool, error) {
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 
-	if active, err := d.reservations.Current(ctx, id); err != nil || active.Owner != "" {
-		return err
+	active, err := d.reservations.Current(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if active.Owner != "" && !replacePending {
+		return false, ErrCardPending
 	}
 
-	card, err := d.cards.DueCard(ctx, id, now)
+	card, err := d.cards.DueCard(ctx, id, now, active.QuestionID)
 	if errors.Is(err, ports.ErrNotFound) {
-		return nil
+		return false, nil
 	}
 
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	var token [12]byte
 	if _, err = rand.Read(token[:]); err != nil {
-		return err
+		return false, err
 	}
 
 	claim := ports.Claim{Owner: base64.RawURLEncoding.EncodeToString(token[:]), QuestionID: card.ID}
 
-	won, err := d.reservations.Acquire(ctx, id, claim)
-	if err != nil || !won {
-		return err
+	won, err := d.reservations.Replace(ctx, id, active, claim)
+	if err != nil {
+		return false, err
+	}
+	if !won {
+		return false, ErrCardPending
 	}
 
 	switch d.delivery.Send(ctx, id, card, claim.Owner) {
 	case ports.Sent:
-		return nil
+		record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		return true, d.cards.RecordShown(record, id, card)
 	case ports.Rejected:
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 
-		return errors.Join(errors.New("telegram отклонил отправку"), d.reservations.Release(release, id, claim))
+		if active.Owner == "" {
+			err = d.reservations.Release(release, id, claim)
+		} else {
+			_, err = d.reservations.Replace(release, id, claim, active)
+		}
+		return false, errors.Join(errors.New("telegram отклонил отправку"), err)
 	default:
-		return ErrDeliveryUnknown
+		return false, ErrDeliveryUnknown
 	}
 }

@@ -25,7 +25,7 @@ flowchart TD
 | [internal/domain](../internal/domain) | Агрегат вопроса и ответы, тег и его пауза, идентификатор учащегося, расчёт интервалов и состояние прогресса. |
 | [internal/application](../internal/application) | `enrollment` идентифицирует и регистрирует учащихся. `catalog` управляет черновиками, импортом, карточками и тегами. `study` координирует выдачу, оценку и практику. |
 | [internal/ports](../internal/ports) | Единый пакет интерфейсов, типов данных и ошибок, которыми обмениваются прикладные сервисы и адаптеры. |
-| [internal/adapters/telegram](../internal/adapters/telegram) | Запуск Telegram-бота, middleware контекста и идентификации, маршруты, кнопки, тексты, разбор CSV и доставка очередной карточки. |
+| [internal/adapters/telegram](../internal/adapters/telegram) | Запуск Telegram-бота, middleware контекста и идентификации, маршруты, кнопки, поиск и доставка очередной карточки. |
 | [internal/adapters/postgres](../internal/adapters/postgres) | Чтение и запись долгоживущих данных, транзакции и преобразование строк SQL в типы домена и портов. |
 | [internal/adapters/redis](../internal/adapters/redis) | JSON-черновики с TTL и атомарные операции над резервами выдачи. |
 | [internal/adapters/scheduler](../internal/adapters/scheduler) и [internal/adapters/telemetry](../internal/adapters/telemetry) | Периодический вызов диспетчера и наблюдаемость операций. |
@@ -49,7 +49,7 @@ flowchart TD
 | Событие | Вход | Прикладной сценарий | Хранилище или внешний вызов |
 | --- | --- | --- | --- |
 | Сообщение, кнопка или ответ на опрос | [Контекст](../internal/adapters/telegram/middleware.go), [идентификация](../internal/adapters/telegram/identity.go), [маршруты](../internal/adapters/telegram/router.go) | [enrollment.Service](../internal/application/enrollment/service.go) перед обработчиком события | [Поиск и регистрация учащегося](../internal/adapters/postgres/learner.go) |
-| Создание вопроса или CSV | [Диалог](../internal/adapters/telegram/creation.go), [импорт](../internal/adapters/telegram/import_csv.go) | [catalog.Creation](../internal/application/catalog/creation.go) | [Черновик Redis](../internal/adapters/redis/draft.go), [транзакция записи](../internal/adapters/postgres/create_question.go) |
+| Создание вопроса | [Диалог](../internal/adapters/telegram/creation.go) | [catalog.Creation](../internal/application/catalog/creation.go) | [Черновик Redis](../internal/adapters/redis/draft.go), [транзакция записи](../internal/adapters/postgres/create_question.go) |
 | Действие в каталоге | [Telegram-каталог](../internal/adapters/telegram/catalog.go) | [catalog.Management](../internal/application/catalog/manage.go) | [CatalogStore](../internal/adapters/postgres/catalog.go), [CRUD тега](../internal/adapters/postgres/tag_crud.go) |
 | Время отправки карточки | [Планировщик](../internal/adapters/scheduler/worker.go) | [study.Dispatch](../internal/application/study/dispatch.go) | [Подбор в PostgreSQL](../internal/adapters/postgres/review.go), [резерв Redis](../internal/adapters/redis/reservation.go), [отправка в Telegram](../internal/adapters/telegram/review.go) |
 | Оценка, «Дальше» или старый опрос | [Telegram-повторение](../internal/adapters/telegram/review.go) | [study.Review](../internal/application/study/review.go) | [Прогресс](../internal/adapters/postgres/review.go), [резерв Redis](../internal/adapters/redis/reservation.go) |
@@ -59,7 +59,7 @@ flowchart TD
 
 ### Создание карточки
 
-Telegram передаёт введённые значения в `catalog.Creation`. Шаг, тег, вопрос и ответы хранятся в черновике Redis. При сохранении `QuestionWriter` находит или создаёт тег и в одной транзакции записывает вопрос, ответы и начальный прогресс учащегося. После подтверждённого сохранения сервис удаляет черновик. При неопределённом результате фиксации транзакции черновик остаётся на шаге сохранения, а бот просит проверить каталог перед повтором. Импорт применяет ту же операцию записи к каждой корректной записи CSV.
+Telegram передаёт введённые значения в `catalog.Creation`. Шаг, тег, вопрос и ответы хранятся в черновике Redis. При сохранении `QuestionWriter` находит или создаёт тег и в одной транзакции записывает вопрос, ответы и начальный прогресс учащегося. После подтверждённого сохранения сервис удаляет черновик. При неопределённом результате фиксации транзакции черновик остаётся на шаге сохранения, а бот просит проверить каталог перед повтором.
 
 ### Автоматическая выдача и оценка
 

@@ -16,7 +16,7 @@ func TestPracticeButtonsKeepQuestionAndTopicKeys(t *testing.T) {
 		{false, task.INLINE_SHOW_ANSWER_TASK}, {true, task.INLINE_TURN_ANSWER_TASK},
 	} {
 		buttons := taskButtons(card, tt.show).InlineKeyboard
-		if buttons[0][0].Unique != tt.expected || buttons[1][1].Unique != task.INLINE_SKIP_TASK || buttons[1][1].Data != "21" {
+		if buttons[0][0].Unique != tt.expected || buttons[0][1].Unique != task.INLINE_SKIP_TASK || buttons[0][1].Data != "21" {
 			t.Fatalf("кнопки задачи: %+v", buttons)
 		}
 	}

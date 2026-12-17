@@ -59,6 +59,7 @@ func openCommittedCounted(t *testing.T, counter *queryCount) (context.Context, *
 	exec("SET search_path TO " + schema)
 
 	exec(readBaselineSchema(t))
+	exec(readUpMigration(t, "00007_question_shown.sql"))
 
 	return ctx, db, conn, schema, exec
 }

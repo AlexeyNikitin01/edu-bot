@@ -1,11 +1,11 @@
 package menu
 
 const (
-	BTN_ADD_QUESTION       = "➕ Вопрос"
-	BTN_MANAGMENT_QUESTION = "📚 Управление"
-	BTN_ADD_CSV            = "➕ Вопросы CSV"
-	BTN_NEXT_QUESTION      = "🌀 Дальше"
-	BTN_NEXT_TASK          = "🧐Получить задачу"
+	BTN_ADD_QUESTION       = "➕ Новый вопрос"
+	BTN_MANAGMENT_QUESTION = "📚 Мои вопросы"
+	BTN_SEARCH             = "🔎 Поиск"
+	BTN_NEXT_QUESTION      = "🔁 Повторить вопрос"
+	BTN_NEXT_TASK          = "🧩 Решить задачу"
 
-	MSG_WRONG_BTN = "⚠️ Неизвестная команда. Используйте меню ниже."
+	MSG_WRONG_BTN = "Не удалось распознать команду. Выберите действие в меню."
 )

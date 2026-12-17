@@ -28,6 +28,14 @@ func (m Management) WithTagUpdater(tags ports.TagUpdater) Management {
 	return m
 }
 
+func (m Management) Browse(ctx context.Context, id learner.ID, filter ports.BrowseFilter, index int) (ports.Page[ports.BrowseRow], error) {
+	p, err := m.read.Browse(ctx, id, filter, max(0, index))
+	if err == nil && p.Index >= p.Pages() {
+		return m.read.Browse(ctx, id, filter, p.Pages()-1)
+	}
+	return p, err
+}
+
 func (m Management) Tags(ctx context.Context, id learner.ID, index int) (ports.Page[tag.TopicState], error) {
 	p, err := m.read.Tags(ctx, id, max(0, index))
 	if err == nil && p.Index >= p.Pages() {

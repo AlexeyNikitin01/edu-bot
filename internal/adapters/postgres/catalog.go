@@ -25,18 +25,19 @@ const ownedQuestion = `EXISTS (SELECT 1 FROM users_questions own
 	WHERE own.question_id=q.id AND own.user_id=$1 AND own.deleted_at IS NULL)`
 
 func (s CatalogStore) Tags(ctx context.Context, id learner.ID, index int) (ports.Page[tag.TopicState], error) {
-	return catalogPage(ctx, s.ReviewStore, index, `SELECT t.id,t.tag,t.is_pause FROM tags t WHERE t.deleted_at IS NULL AND `+ownedTag,
-		"id", []any{id}, func(rows *sql.Rows) (tag.TopicState, error) {
+	return catalogPage(ctx, s.ReviewStore, index, ports.PageSize, `SELECT t.id,t.tag,t.is_pause,t.created_at FROM tags t WHERE t.deleted_at IS NULL AND `+ownedTag,
+		"created_at DESC,id DESC", []any{id}, func(rows *sql.Rows) (tag.TopicState, error) {
 			var t tag.TopicState
 
-			err := rows.Scan(&t.ID, &t.Name, &t.Paused)
+			var created any
+			err := rows.Scan(&t.ID, &t.Name, &t.Paused, &created)
 
 			return t, err
 		})
 }
 
 func (s CatalogStore) Questions(ctx context.Context, id learner.ID, name string, index int) (ports.Page[ports.QuestionRow], error) {
-	return catalogPage(ctx, s.ReviewStore, index, `SELECT q.id,q.question,uq.is_edu,uq.time_repeat,q.created_at
+	return catalogPage(ctx, s.ReviewStore, index, ports.QuestionPageSize, `SELECT q.id,q.question,uq.is_edu,q.created_at
 		FROM questions q JOIN tags t ON t.id=q.tag_id
 		JOIN users_questions uq ON uq.question_id=q.id
 		WHERE uq.user_id=$1 AND t.tag=$2 AND q.deleted_at IS NULL AND uq.deleted_at IS NULL AND t.deleted_at IS NULL`,
@@ -46,14 +47,14 @@ func (s CatalogStore) Questions(ctx context.Context, id learner.ID, name string,
 				created any
 			)
 
-			err := rows.Scan(&q.ID, &q.Text, &q.Active, &q.Next, &created)
+			err := rows.Scan(&q.ID, &q.Text, &q.Active, &created)
 
 			return q, err
 		})
 }
 
-func catalogPage[T any](ctx context.Context, store ReviewStore, index int, source, order string, args []any, scan func(*sql.Rows) (T, error)) (ports.Page[T], error) {
-	page := ports.Page[T]{Index: index, Size: ports.PageSize}
+func catalogPage[T any](ctx context.Context, store ReviewStore, index, size int, source, order string, args []any, scan func(*sql.Rows) (T, error)) (ports.Page[T], error) {
+	page := ports.Page[T]{Index: index, Size: size}
 	err := store.run(ctx, func(ctx context.Context) error {
 		tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		if err != nil {

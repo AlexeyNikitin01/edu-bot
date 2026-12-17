@@ -3,7 +3,7 @@ package telegram
 import (
 	"context"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 // contextMiddleware добавляет стандартный context.Context к telebot.Context

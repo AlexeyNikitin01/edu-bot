@@ -89,8 +89,18 @@ func (c *Creation) Advance(ctx context.Context, id learner.ID, text string, tagB
 	case ports.TagStep:
 		d.Tag, d.Step = text, ports.TitleStep
 	case ports.TitleStep:
+		if err := question.ValidateTextLength(text); err != nil {
+			return d.Step, err
+		}
 		d.Question, d.Step = text, ports.AnswerStep
 	case ports.AnswerStep:
+		if err := question.ValidateTextLength(d.Question); err != nil {
+			d.Question, d.Step = "", ports.TitleStep
+			if saveErr := c.drafts.Put(ctx, id, d); saveErr != nil {
+				return ports.AnswerStep, saveErr
+			}
+			return d.Step, err
+		}
 		return c.finish(ctx, id, d, text)
 	default:
 		return d.Step, ErrWrongStep

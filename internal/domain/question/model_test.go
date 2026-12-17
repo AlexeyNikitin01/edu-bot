@@ -2,6 +2,7 @@ package question
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,32 @@ func TestNewAggregate(t *testing.T) {
 				t.Fatalf("неверное состояние: %+v", s)
 			}
 		})
+	}
+}
+
+func TestQuestionTextLength(t *testing.T) {
+	limit := strings.Repeat("🙂", MaxTextLength/2)
+	over := limit + "я"
+	if _, err := NewAggregate(4, limit, []string{"Ответ"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewAggregate(4, over, []string{"Ответ"}); !errors.Is(err, ErrTextTooLong) {
+		t.Fatalf("создание длинного вопроса: %v", err)
+	}
+
+	legacy, err := Restore(State{ID: 7, TagID: 4, Text: over, Kind: Card,
+		Answers: []Answer{{ID: 1, QuestionID: 7, Text: "Ответ", Correct: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = legacy.EditAnswer(1, "Новый ответ"); err != nil {
+		t.Fatal(err)
+	}
+	if err = legacy.Rename(over + "x"); !errors.Is(err, ErrTextTooLong) || legacy.State().Text != over {
+		t.Fatalf("редактирование длинного вопроса: %v", err)
+	}
+	if err = legacy.Rename(limit); err != nil || legacy.State().Text != limit {
+		t.Fatalf("сокращение вопроса: %v", err)
 	}
 }
 

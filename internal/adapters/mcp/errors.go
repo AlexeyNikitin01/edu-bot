@@ -62,6 +62,8 @@ func classifyError(err error, write bool) errorDetails {
 		code, message = "not_found", "Запись недоступна."
 	case errors.Is(err, ports.ErrCRUDConflict), errors.Is(err, ports.ErrCRUDAmbiguous):
 		code, message = "conflict", "Конфликт записи. Проверьте текущее состояние и аргументы."
+	case errors.Is(err, question.ErrTextTooLong):
+		code, message = "invalid_argument", question.ErrTextTooLong.Error()
 	case errors.Is(err, ports.ErrCRUDInvalid), errors.Is(err, ports.ErrCRUDUnsupportedOption), errors.Is(err, question.ErrInvalidQuestion), errors.Is(err, question.ErrAnswerNotFound):
 		code, message = "invalid_argument", "Проверьте аргументы и допустимость данных карточки."
 	default:

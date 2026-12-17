@@ -7,16 +7,16 @@ import (
 	"html"
 	"strconv"
 	"strings"
-	"time"
 
 	"bot/internal/adapters/telegram/menu"
 	"bot/internal/adapters/telegram/question"
 	"bot/internal/adapters/telegram/tags"
 	"bot/internal/application/catalog"
 	"bot/internal/domain/learner"
+	domainquestion "bot/internal/domain/question"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 const (
@@ -38,17 +38,19 @@ func (a Catalog) manageAction(c telebot.Context, action func(context.Context, le
 		return nil
 	}
 
-	message := "Не удалось выполнить действие."
+	message := "Не получилось изменить каталог. Попробуйте ещё раз."
 
 	switch {
+	case errors.Is(err, domainquestion.ErrTextTooLong):
+		message = domainquestion.ErrTextTooLong.Error() + " Отправьте сокращённый текст."
 	case errors.Is(err, ports.ErrMissing):
-		message = "Вопрос или тег недоступен."
+		message = "Этот вопрос или тег больше недоступен. Откройте «Мои вопросы»."
 	case errors.Is(err, catalog.ErrNoDraft):
-		message = "Черновик не найден."
+		message = "Черновик больше недоступен. Начните редактирование заново."
 	case errors.Is(err, catalog.ErrWrongStep):
-		message = "Сначала заверши текущий черновик или отправь /cancel."
+		message = "Завершите текущий черновик или отправьте /cancel."
 	case errors.Is(err, catalog.ErrEmptyInput):
-		message = "Введите непустое значение."
+		message = "Отправьте новое значение текстом."
 	}
 
 	if c.Callback() != nil {
@@ -91,65 +93,71 @@ func (a Catalog) renderTags(ctx context.Context, c telebot.Context, id learner.I
 
 	var rows []telebot.Row
 
-	for _, t := range p.Entries {
+	for i, t := range p.Entries {
+		position := p.Index*p.Size + i
 		wire := strconv.FormatInt(t.ID, 10)
 		if pick {
-			rows = append(rows, m.Row(m.Data(t.Name, SelectTagID, wire)))
+			rows = append(rows, m.Row(listTitleButton(t.Name, SelectTagID, wire, position)))
 			continue
 		}
 
-		label := tags.EMOJI_SLEEP
+		label := question.BtnPauseRepeat
 		if t.Paused {
-			label = tags.EMOJI_BELL
+			label = question.BtnResumeRepeat
 		}
 
 		topic := fmt.Sprintf("%d:%d", t.ID, p.Index)
-		rows = append(rows, m.Row(m.Data(t.Name, tags.INLINE_BTN_QUESTION_BY_TAG, "id:"+topic),
-			m.Data(tags.INLINE_NAME_DELETE, DeleteTagID, topic),
-			m.Data(tags.EMOJI_EDIT, tags.INLINE_EDIT_TAG, wire),
-			m.Data(label, tags.INLINE_PAUSE_TAG, topic)))
+		rows = append(rows, m.Row(listTitleButton(t.Name, tags.INLINE_BTN_QUESTION_BY_TAG, "id:"+topic, position)),
+			m.Row(m.Data(question.BtnEdit, tags.INLINE_EDIT_TAG, wire),
+				m.Data(label, tags.INLINE_PAUSE_TAG, topic),
+				m.Data(question.INLINE_NAME_DELETE, DeleteTagID, topic)))
 	}
 
 	if len(rows) == 0 && !pick {
 		rows = append(rows, m.Row(m.Data(tags.NO_TAGS_TEXT, tags.INLINE_NO_TAGS)))
 	}
 
-	if p.Pages() > 1 {
-		var nav []telebot.Btn
-		if p.Index > 0 {
-			nav = append(nav, m.Data(tags.PAGINATION_PREV_TEXT, tags.INLINE_PAGINATION_PREV, strconv.Itoa(p.Index)))
-		}
-
-		if p.Index+1 < p.Pages() {
-			nav = append(nav, m.Data(tags.PAGINATION_NEXT_TEXT, tags.INLINE_PAGINATION_NEXT, strconv.Itoa(p.Index+2)))
-		}
-
-		rows = append(rows, m.Row(nav...))
+	var previous, next, search telebot.Btn
+	if p.Index > 0 {
+		previous = m.Data(tags.PAGINATION_PREV_TEXT, tags.INLINE_PAGINATION_PREV, strconv.Itoa(p.Index))
 	}
-
+	if p.Index+1 < p.Pages() {
+		next = m.Data(tags.PAGINATION_NEXT_TEXT, tags.INLINE_PAGINATION_NEXT, strconv.Itoa(p.Index+2))
+	}
+	if !pick {
+		search = m.Data(searchIcon, browseStart, "0")
+	}
+	if nav := navigationRow(previous, search, next); len(nav) != 0 {
+		rows = append(rows, nav)
+	}
 	m.Inline(rows...)
 
-	text := fmt.Sprintf("%s\n\n"+tags.PAGINATION_INFO_FULL_FORMAT, tags.MSG_LIST_TAGS, p.Index+1, p.Pages(), p.Total)
+	text := fmt.Sprintf("📚 <b>%s</b>\n\n<i>"+tags.PAGINATION_INFO_FULL_FORMAT+"</i>", tags.MSG_LIST_TAGS, p.Index+1, p.Pages(), p.Total)
 	if pick {
-		text = tags.MSG_EDIT_TAG_BY_QUESTION
+		text = "🏷 <b>Тег вопроса</b>\n\n" + tags.MSG_EDIT_TAG_BY_QUESTION
+		if p.Pages() > 1 {
+			text += "\n\n" + fmt.Sprintf(tags.PAGINATION_INFO_FULL_FORMAT, p.Index+1, p.Pages(), p.Total)
+		}
+	} else if p.Total == 0 {
+		text = "📚 <b>Мои вопросы</b>\n\nЗдесь появятся теги ваших вопросов."
 	}
 
 	if replace && c.Callback() != nil {
-		return c.Edit(text, m)
+		return c.Edit(text, telebot.ModeHTML, m)
 	}
 
-	return c.Send(text, m)
+	return c.Send(text, telebot.ModeHTML, m)
 }
 
 func (a Catalog) PickTagID(c telebot.Context) error {
 	tagID, err := strconv.ParseInt(c.Data(), 10, 64)
 	if err != nil {
-		return c.Respond(&telebot.CallbackResponse{Text: "Тег недоступен."})
+		return c.Respond(&telebot.CallbackResponse{Text: "Этот тег больше недоступен. Выберите другой или введите новый."})
 	}
 
 	t, err := a.manage.Tag(getContext(c), learner.ID(c.Sender().ID), tagID)
 	if err != nil {
-		return c.Respond(&telebot.CallbackResponse{Text: "Тег недоступен."})
+		return c.Respond(&telebot.CallbackResponse{Text: "Этот тег больше недоступен. Выберите другой или введите новый."})
 	}
 
 	return a.selectTag(c, t.Name)
@@ -276,7 +284,7 @@ func (a Catalog) renderQuestions(ctx context.Context, c telebot.Context, id lear
 
 	var rows []telebot.Row
 
-	for _, q := range p.Entries {
+	for i, q := range p.Entries {
 		idWire := strconv.FormatInt(q.ID, 10)
 
 		wire := fmt.Sprintf("%d_%d_%s", q.ID, p.Index, r.tag)
@@ -284,45 +292,39 @@ func (a Catalog) renderQuestions(ctx context.Context, c telebot.Context, id lear
 			wire = fmt.Sprintf("id:%d:%d:%d:%d", q.ID, r.tagID, p.Index, r.tagPage)
 		}
 
-		label := "🔔"
-		if q.Active {
-			label = "💤"
-		}
-
-		rows = append(rows, m.Row(m.Data(q.Text, question.INLINE_SHOW_ANSWER, idWire+":")),
-			m.Row(m.Data(label, question.INLINE_BTN_REPEAT_QUESTION, wire),
-				m.Data(question.INLINE_NAME_DELETE, question.INLINE_BTN_DELETE_QUESTION, wire),
-				m.Data("✏️", question.INLINE_EDIT_QUESTION, idWire),
-				m.Data("⏳"+question.TimeLeft(time.Until(q.Next)), "catalog_time")))
+		rows = append(rows, m.Row(listTitleButton(fmt.Sprintf("Вопрос %d", i+1), question.INLINE_EDIT_QUESTION, idWire, p.Index*p.Size+i),
+			m.Data(repeatIcon(q.Active), question.INLINE_BTN_REPEAT_QUESTION, wire),
+			m.Data(deleteIcon, question.INLINE_BTN_DELETE_QUESTION, wire)))
 	}
 
-	for _, nav := range []struct {
-		index         int
-		label, button string
-	}{
-		{p.Index - 1, tags.PAGINATION_PREV_TEXT, question.INLINE_BTN_QUESTION_PAGE + "_prev"},
-		{p.Index + 1, tags.PAGINATION_NEXT_TEXT, question.INLINE_BTN_QUESTION_PAGE + "_next"},
-	} {
-		if nav.index < 0 || nav.index >= p.Pages() {
-			continue
+	pageButton := func(index int, label, action string) telebot.Btn {
+		if index < 0 || index >= p.Pages() {
+			return telebot.Btn{}
 		}
-
-		wire := fmt.Sprintf("%d_%s_%d", nav.index, r.tag, r.tagPage+1)
+		wire := fmt.Sprintf("%d_%s_%d", index, r.tag, r.tagPage+1)
 		if r.tagID > 0 {
-			wire = fmt.Sprintf("id:%d:%d:%d", r.tagID, nav.index, r.tagPage)
+			wire = fmt.Sprintf("id:%d:%d:%d", r.tagID, index, r.tagPage)
 		}
-
-		rows = append(rows, m.Row(m.Data(nav.label, nav.button, wire)))
+		return m.Data(label, action, wire)
 	}
-
-	rows = append(rows, m.Row(m.Data(question.MSG_BACK_TAGS, tags.INLINE_BACK_TAGS, strconv.Itoa(r.tagPage+1))))
+	rows = append(rows, navigationRow(
+		m.Data(question.MSG_BACK_TAGS, tags.INLINE_BACK_TAGS, strconv.Itoa(r.tagPage+1)),
+		pageButton(p.Index-1, tags.PAGINATION_PREV_TEXT, question.INLINE_BTN_QUESTION_PAGE+"_prev"),
+		m.Data(searchIcon, browseStart, "1"),
+		pageButton(p.Index+1, tags.PAGINATION_NEXT_TEXT, question.INLINE_BTN_QUESTION_PAGE+"_next"),
+	))
 	m.Inline(rows...)
 
 	if p.Total == 0 {
-		return c.Edit(fmt.Sprintf("📭 По тегу %q нет вопросов", r.tag), m)
+		return c.Edit(fmt.Sprintf("📚 <b>%s</b>\n\nВ этом теге пока нет вопросов.", html.EscapeString(r.tag)), telebot.ModeHTML, m)
 	}
 
-	return c.Edit(fmt.Sprintf("%s %s (Стр. %d/%d)", r.tag, question.MSG_LIST_QUESTION, p.Index+1, p.Pages()), m)
+	titles := make([]string, 0, len(p.Entries))
+	for _, q := range p.Entries {
+		titles = append(titles, q.Text)
+	}
+	heading := fmt.Sprintf("📚 <b>%s</b>\n<i>Страница %d из %d</i>", html.EscapeString(messageExcerpt(r.tag, 250)), p.Index+1, p.Pages())
+	return c.Edit(questionListText(heading, titles), telebot.ModeHTML, m)
 }
 
 func (a Catalog) QuestionAction(remove bool) telebot.HandlerFunc {
@@ -405,7 +407,7 @@ func (a Catalog) EditMenu(c telebot.Context) error {
 
 		m := &telebot.ReplyMarkup{}
 
-		rows := []telebot.Row{m.Row(m.Data(q.State.Text, question.INLINE_EDIT_NAME_QUESTION, c.Data())),
+		rows := []telebot.Row{m.Row(m.Data("Текст вопроса", question.INLINE_EDIT_NAME_QUESTION, c.Data())),
 			m.Row(m.Data("Тег: "+q.Tag, question.INLINE_EDIT_NAME_TAG_QUESTION, c.Data()))}
 		for _, answer := range q.State.Answers {
 			if !answer.Deleted {
@@ -415,7 +417,8 @@ func (a Catalog) EditMenu(c telebot.Context) error {
 
 		m.Inline(rows...)
 
-		return c.Send("Выберите поле:", m)
+		text := "✏️ <b>Редактирование карточки</b>\n\n" + html.EscapeString(messageExcerpt(q.State.Text, 3900))
+		return c.Send(text, telebot.ModeHTML, m)
 	})
 }
 
@@ -480,15 +483,15 @@ func (a Catalog) CurrentValue(show bool) telebot.HandlerFunc {
 
 func showEditPrompt(c telebot.Context, target int64, value string) error {
 	m := &telebot.ReplyMarkup{}
-	text := "Введите новое значение или отправьте /cancel для отмены."
+	text := "✏️ <b>Редактирование</b>\n\nОтправьте новое значение.\n\nЧтобы выйти, отправьте /cancel."
 
 	wire := strconv.FormatInt(target, 10)
 	if value == "" {
-		m.Inline(m.Row(m.Data("👀 Посмотреть текущее значение", question.INLINE_SHOW_CURRENT_VALUE, wire)))
+		m.Inline(m.Row(m.Data("Показать текущее значение", question.INLINE_SHOW_CURRENT_VALUE, wire)))
 	} else {
-		text += "\n\n<code>" + html.EscapeString(value) + "</code>"
+		text += "\n\n<b>Текущее значение</b>\n<code>" + html.EscapeString(messageExcerpt(value, 3800)) + "</code>"
 
-		m.Inline(m.Row(m.Data("📁 Свернуть", question.INLINE_COLLAPSE_VALUE, wire)))
+		m.Inline(m.Row(m.Data("Скрыть текущее значение", question.INLINE_COLLAPSE_VALUE, wire)))
 	}
 
 	if c.Callback() != nil {

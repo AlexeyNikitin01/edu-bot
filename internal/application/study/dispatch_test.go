@@ -12,10 +12,12 @@ import (
 
 type dispatchCards struct{}
 
+func (dispatchCards) RecordShown(context.Context, learner.ID, ports.Card) error { return nil }
+
 func (dispatchCards) DueLearners(context.Context, time.Time) ([]learner.ID, error) {
 	return []learner.ID{21}, nil
 }
-func (dispatchCards) DueCard(context.Context, learner.ID, time.Time) (ports.Card, error) {
+func (dispatchCards) DueCard(context.Context, learner.ID, time.Time, int64) (ports.Card, error) {
 	return ports.Card{ID: 7}, nil
 }
 
@@ -24,15 +26,15 @@ type memoryReservations struct {
 	claim ports.Claim
 }
 
-func (r *memoryReservations) Acquire(_ context.Context, _ learner.ID, claim ports.Claim) (bool, error) {
+func (r *memoryReservations) Replace(_ context.Context, _ learner.ID, current, next ports.Claim) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.claim.Owner != "" {
+	if r.claim != current {
 		return false, nil
 	}
 
-	r.claim = claim
+	r.claim = next
 
 	return true, nil
 }
@@ -83,5 +85,23 @@ func TestDispatchOutcomes(t *testing.T) {
 				t.Fatalf("резерв %+v, ошибка %v", claim, err)
 			}
 		})
+	}
+}
+
+func TestSendNextRestoresPendingCardOnRejection(t *testing.T) {
+	active := ports.Claim{QuestionID: 8, Owner: "previous"}
+	repo := &memoryReservations{claim: active}
+	d := NewDispatch(dispatchCards{}, repo, deliveryFunc(func(_ context.Context, _ learner.ID, card ports.Card, owner string) ports.SendOutcome {
+		claim, _ := repo.Current(t.Context(), 21)
+		if card.ID != 7 || claim != (ports.Claim{QuestionID: card.ID, Owner: owner}) || owner == active.Owner {
+			t.Errorf("карточка %+v, резерв %+v", card, claim)
+		}
+		return ports.Rejected
+	}), time.Now)
+
+	sent, err := d.SendNext(t.Context(), 21)
+	claim, _ := repo.Current(t.Context(), 21)
+	if sent || err == nil || claim != active {
+		t.Fatalf("отправка %v, ошибка %v, резерв %+v", sent, err, claim)
 	}
 }

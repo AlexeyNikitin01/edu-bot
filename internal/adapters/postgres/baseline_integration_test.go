@@ -59,8 +59,13 @@ func openBaseline(t *testing.T) (context.Context, *sql.Tx) {
 
 func readBaselineSchema(t *testing.T) string {
 	t.Helper()
+	return readUpMigration(t, "00005_schema.sql")
+}
 
-	data, err := os.ReadFile("../../../migrations/postgres/00005_schema.sql")
+func readUpMigration(t *testing.T, name string) string {
+	t.Helper()
+
+	data, err := os.ReadFile("../../../migrations/postgres/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,6 +26,10 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		execMigrationSQL(t, db, "INSERT INTO users (tg_user_id, chat_id) VALUES (42, 42)")
 		execMigrationSQL(t, db, `
 			DROP TABLE mcp_card_keys;
+			ALTER TABLE users_questions DROP COLUMN total_shown;
+			INSERT INTO tags (id, tag) VALUES (10, 'История');
+			INSERT INTO questions (id, tag_id) VALUES (10, 10);
+			INSERT INTO users_questions (user_id, question_id, total_correct, total_wrong) VALUES (42, 10, 4, 2);
 			DROP TABLE goose_db_version;
 			CREATE TABLE schema_migrations (version BIGINT PRIMARY KEY, dirty BOOLEAN NOT NULL);
 			INSERT INTO schema_migrations VALUES (5, false);
@@ -42,8 +46,8 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err := db.QueryRowContext(ctx, `
 			SELECT max(version_id) FROM goose_db_version WHERE is_applied
 		`).Scan(&version)
-		if err != nil || version != 6 {
-			t.Fatalf("Goose version = %d, want 6 (error: %v)", version, err)
+		if err != nil || version != 7 {
+			t.Fatalf("Goose version = %d, want 7 (error: %v)", version, err)
 		}
 
 		var id int
@@ -51,6 +55,11 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err = db.QueryRowContext(ctx, "SELECT tg_user_id FROM users WHERE tg_user_id = 42").Scan(&id)
 		if err != nil || id != 42 {
 			t.Fatalf("existing user = %d, want 42 (error: %v)", id, err)
+		}
+		var shown int
+		err = db.QueryRowContext(ctx, "SELECT total_shown FROM users_questions WHERE user_id = 42 AND question_id = 10").Scan(&shown)
+		if err != nil || shown != 6 {
+			t.Fatalf("historical shows = %d, want 6 (error: %v)", shown, err)
 		}
 	})
 

@@ -79,6 +79,9 @@ func insertQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, id 
 	if e.Deleted {
 		return e, question.ErrInvalidQuestion
 	}
+	if err := question.ValidateTextLength(e.Text); err != nil {
+		return e, err
+	}
 
 	if opts.NewTagName != "" {
 		if e.TagID != 0 {
@@ -128,6 +131,11 @@ func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, ol
 
 	if opts.PatchFields != 0 {
 		e = mergeQuestionPatch(old, e, opts.PatchFields)
+	}
+	if e.Text != old.Text {
+		if err := question.ValidateTextLength(e.Text); err != nil {
+			return e, err
+		}
 	}
 
 	if e.TagID != old.TagID {

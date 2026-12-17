@@ -13,6 +13,7 @@ import (
 
 type reviewDB interface {
 	transactions
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
@@ -34,7 +35,8 @@ func (s ReviewStore) run(ctx context.Context, call func(context.Context) error) 
 	return s.observe(ctx, call)
 }
 
-const cardColumns = `SELECT q.id,q.tag_id,q.question,t.tag,a.answer,uq.is_edu,q.is_task
+const cardColumns = `SELECT q.id,q.tag_id,q.question,t.tag,a.answer,uq.is_edu,q.is_task,
+	greatest(uq.total_shown,uq.total_correct+uq.total_wrong),uq.total_correct,uq.total_wrong
 	FROM users_questions uq JOIN questions q ON q.id=uq.question_id
 	JOIN tags t ON t.id=q.tag_id
 	JOIN answers a ON a.question_id=q.id AND a.is_correct AND a.deleted_at IS NULL
@@ -54,7 +56,7 @@ func (s ReviewStore) Card(ctx context.Context, id learner.ID, question int64) (p
 	return card, err
 }
 
-func (s ReviewStore) DueCard(ctx context.Context, id learner.ID, now time.Time) (ports.Card, error) {
+func (s ReviewStore) DueCard(ctx context.Context, id learner.ID, now time.Time, previousQuestion int64) (ports.Card, error) {
 	var card ports.Card
 
 	err := s.run(ctx, func(ctx context.Context) error {
@@ -67,8 +69,8 @@ func (s ReviewStore) DueCard(ctx context.Context, id learner.ID, now time.Time) 
 			AND up.time_repeat<=$2 AND NOT qd.is_task AND qd.deleted_at IS NULL
 			AND NOT td.is_pause AND td.deleted_at IS NULL
 			AND EXISTS (SELECT 1 FROM answers ad WHERE ad.question_id=qd.id AND ad.is_correct AND ad.deleted_at IS NULL)
-			ORDER BY random() LIMIT 1
-		) LIMIT 2`, id, now))
+			ORDER BY (qd.id=$3), random() LIMIT 1
+		) LIMIT 2`, id, now, previousQuestion))
 		if errors.Is(err, ports.ErrNotFound) {
 			return nil
 		}
@@ -98,7 +100,8 @@ func readCard(rows *sql.Rows, err error) (ports.Card, error) {
 	}
 
 	var result ports.Card
-	if err = rows.Scan(&result.ID, &result.TagID, &result.Text, &result.Tag, &result.Answer, &result.Active, &result.Task); err != nil {
+	if err = rows.Scan(&result.ID, &result.TagID, &result.Text, &result.Tag, &result.Answer, &result.Active, &result.Task,
+		&result.Shown, &result.Correct, &result.Wrong); err != nil {
 		return ports.Card{}, err
 	}
 
@@ -107,6 +110,14 @@ func readCard(rows *sql.Rows, err error) (ports.Card, error) {
 	}
 
 	return result, rows.Err()
+}
+
+func (s ReviewStore) RecordShown(ctx context.Context, id learner.ID, card ports.Card) error {
+	return s.run(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, `UPDATE users_questions SET total_shown=greatest(total_shown+1,$3)
+			WHERE user_id=$1 AND question_id=$2 AND deleted_at IS NULL`, id, card.ID, card.Shown+1)
+		return err
+	})
 }
 
 func (s ReviewStore) DueLearners(ctx context.Context, now time.Time) (ids []learner.ID, err error) {
@@ -137,14 +148,22 @@ func (s ReviewStore) DueLearners(ctx context.Context, now time.Time) (ids []lear
 }
 
 func (s ReviewStore) Nearest(ctx context.Context, id learner.ID, now time.Time) (next time.Time, err error) {
+	var scheduled sql.NullTime
 	err = s.run(ctx, func(ctx context.Context) error {
-		return s.db.QueryRowContext(ctx, `SELECT greatest(coalesce(min(uq.time_repeat),$2),$2)
+		return s.db.QueryRowContext(ctx, `SELECT min(uq.time_repeat)
 			FROM users_questions uq JOIN questions q ON q.id=uq.question_id JOIN tags t ON t.id=q.tag_id
-			WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND uq.is_edu AND NOT uq.is_pause AND NOT t.is_pause`,
-			id, now).Scan(&next)
+			WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND uq.is_edu AND NOT uq.is_pause
+			AND NOT q.is_task AND q.deleted_at IS NULL AND NOT t.is_pause AND t.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM answers a WHERE a.question_id=q.id AND a.is_correct AND a.deleted_at IS NULL)`,
+			id).Scan(&scheduled)
 	})
-
-	return next, err
+	if err != nil || !scheduled.Valid {
+		return time.Time{}, err
+	}
+	if scheduled.Time.Before(now) {
+		return now, nil
+	}
+	return scheduled.Time, nil
 }
 
 func (s ReviewStore) Apply(ctx context.Context, id learner.ID, rating ports.Rating, rate func(progress.State, bool) (progress.State, error)) (result progress.State, err error) {

@@ -107,7 +107,7 @@ func TestCompareStoragePaths(t *testing.T) {
 		})
 	})
 	baselineMeasure(t, counter, "новый подбор карточки", func() error {
-		_, err := reader.DueCard(ctx, 21, time.Now())
+		_, err := reader.DueCard(ctx, 21, time.Now(), 0)
 		return err
 	})
 

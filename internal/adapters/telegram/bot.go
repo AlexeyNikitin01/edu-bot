@@ -4,7 +4,7 @@ import (
 	"context"
 	"log"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 func StartBot(ctx context.Context, bot *telebot.Bot, identify telebot.MiddlewareFunc, catalog Catalog, review Review, practice Tasks) {

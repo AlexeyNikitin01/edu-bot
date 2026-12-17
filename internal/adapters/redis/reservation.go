@@ -37,10 +37,14 @@ func claimValue(c ports.Claim) string {
 	return strconv.FormatInt(c.QuestionID, 10) + ":" + c.Owner
 }
 
-func (r Reservations) Acquire(ctx context.Context, id learner.ID, claim ports.Claim) (won bool, err error) {
+func (r Reservations) Acquire(ctx context.Context, id learner.ID, claim ports.Claim) (bool, error) {
+	return r.Replace(ctx, id, ports.Claim{}, claim)
+}
+
+func (r Reservations) Replace(ctx context.Context, id learner.ID, current, next ports.Claim) (won bool, err error) {
 	err = r.run(ctx, func(ctx context.Context) error {
-		result, err := acquireWaiting.Run(ctx, r.client, []string{waitingKey(id), ownerKey(id), legacyWaitingSet},
-			claimValue(claim), max(int64(1), r.ttl.Milliseconds()), int64(id)).Int()
+		result, err := replaceWaiting.Run(ctx, r.client, []string{waitingKey(id), ownerKey(id), legacyWaitingSet},
+			claimValue(current), claimValue(next), max(int64(1), r.ttl.Milliseconds()), int64(id)).Int()
 		won = result == 1
 
 		return err
@@ -87,13 +91,15 @@ func (r Reservations) Current(ctx context.Context, id learner.ID) (claim ports.C
 	return claim, err
 }
 
-var acquireWaiting = redisclient.NewScript(`
-if redis.call("EXISTS", KEYS[1]) == 1 then
+var replaceWaiting = redisclient.NewScript(`
+local waiting = redis.call("GET", KEYS[1])
+local current = waiting and (redis.call("GET", KEYS[2]) or waiting) or ""
+if current ~= ARGV[1] then
 	return 0
 end
-redis.call("SREM", KEYS[3], ARGV[3])
-redis.call("SET", KEYS[1], "1", "PX", ARGV[2])
-redis.call("SET", KEYS[2], ARGV[1], "PX", ARGV[2])
+redis.call("SREM", KEYS[3], ARGV[4])
+redis.call("SET", KEYS[1], "1", "PX", ARGV[3])
+redis.call("SET", KEYS[2], ARGV[2], "PX", ARGV[3])
 return 1
 `)
 

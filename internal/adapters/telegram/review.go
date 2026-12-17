@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -13,16 +14,17 @@ import (
 	"bot/internal/domain/learner"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 type Review struct {
-	service *study.Review
-	observe func(context.Context, func(context.Context) error) error
+	service  *study.Review
+	dispatch study.Dispatch
+	observe  func(context.Context, func(context.Context) error) error
 }
 
-func NewReview(service *study.Review, observe func(context.Context, func(context.Context) error) error) Review {
-	return Review{service: service, observe: observe}
+func NewReview(service *study.Review, dispatch study.Dispatch, observe func(context.Context, func(context.Context) error) error) Review {
+	return Review{service: service, dispatch: dispatch, observe: observe}
 }
 
 type Delivery struct {
@@ -40,7 +42,8 @@ func (d Delivery) Send(ctx context.Context, id learner.ID, card ports.Card, owne
 	}
 
 	err := d.observe(ctx, func(context.Context) error {
-		_, err := d.bot.Send(&telebot.User{ID: int64(id)}, reviewText(card, false), telebot.ModeMarkdownV2, reviewButtons(card, owner, false))
+		card.Shown++
+		_, err := d.bot.Send(&telebot.User{ID: int64(id)}, reviewText(card, false), telebot.ModeHTML, reviewButtons(card, owner, false))
 		return err
 	})
 
@@ -79,9 +82,18 @@ func decodeReviewData(data string) (int64, string, error) {
 }
 
 func reviewText(card ports.Card, show bool) string {
-	text := question.EscapeMarkdown(card.Tag + ": " + card.Text)
+	return fmt.Sprintf("%s\n\n<b>Статистика</b>\nПоказов: %d · Верно: %d · Неверно: %d",
+		cardText(card, "🔁 Вопрос", show), card.Shown, card.Correct, card.Wrong)
+}
+
+func cardText(card ports.Card, heading string, show bool) string {
+	text := "<b>" + heading + "</b>"
+	if card.Tag != "" {
+		text += "\n<i>" + html.EscapeString(card.Tag) + "</i>"
+	}
+	text += "\n\n" + html.EscapeString(card.Text)
 	if show {
-		text += "\n\n" + question.EscapeMarkdown(card.Answer)
+		text += "\n\n<b>Ответ</b>\n<blockquote>" + html.EscapeString(card.Answer) + "</blockquote>"
 	}
 
 	return text
@@ -93,20 +105,28 @@ func reviewButtons(card ports.Card, owner string, show bool) *telebot.ReplyMarku
 
 	answer := m.Data(question.BtnShowAnswer, question.INLINE_SHOW_ANSWER, data)
 	if show {
-		answer = m.Data("📝 Свернуть ответ", question.INLINE_TURN_ANSWER, data)
+		answer = m.Data(question.BtnHideAnswer, question.INLINE_TURN_ANSWER, data)
 	}
 
-	label := "🔔"
+	label := question.BtnResumeRepeat
 	if card.Active {
-		label = "💤"
+		label = question.BtnPauseRepeat
 	}
 
-	m.Inline(m.Row(answer),
-		m.Row(m.Data("😎 "+question.MSG_REMEMBER, question.INLINE_REMEMBER_HIGH_QUESTION, data), m.Data("😵 "+question.MSG_FORGOT, question.INLINE_FORGOT_HIGH_QUESTION, data)),
+	edit := m.Data(question.BtnEdit, question.INLINE_EDIT_QUESTION, strconv.FormatInt(card.ID, 10))
+	m.Inline(m.Row(answer, edit),
+		ratingRow(question.INLINE_REMEMBER_HIGH_QUESTION, question.INLINE_FORGOT_HIGH_QUESTION, data),
 		m.Row(m.Data(label, question.INLINE_BTN_REPEAT_QUESTION_AFTER_POLL_HIGH, data), m.Data(question.INLINE_NAME_DELETE, question.INLINE_BTN_DELETE_QUESTION_AFTER_POLL_HIGH, data)),
 	)
 
 	return m
+}
+
+func ratingRow(easy, hard, data string) telebot.Row {
+	return telebot.Row{
+		{Text: question.MSG_REMEMBER, Unique: easy, Data: data, Style: telebot.ButtonStyleSuccess},
+		{Text: question.MSG_FORGOT, Unique: hard, Data: data, Style: telebot.ButtonStyleDanger},
+	}
 }
 
 func (a Review) View(show bool) telebot.HandlerFunc {
@@ -122,48 +142,47 @@ func (a Review) View(show bool) telebot.HandlerFunc {
 				return err
 			}
 
-			return c.Edit(reviewText(card, show), telebot.ModeMarkdownV2, reviewButtons(card, owner, show))
+			return c.Edit(reviewText(card, show), telebot.ModeHTML, reviewButtons(card, owner, show))
 		})
 	}
 }
 
 func (a Review) Rate(correct bool) telebot.HandlerFunc {
 	return func(c telebot.Context) error {
-		return a.cardAction(c, func(ctx context.Context, id learner.ID, questionID int64, owner string) error {
+		var nextCard bool
+		err := a.cardAction(c, func(ctx context.Context, id learner.ID, questionID int64, owner string) error {
 			state, err := a.service.Rate(ctx, id, ports.Rating{QuestionID: questionID, Correct: correct, Owner: owner, Event: reviewEvent(c)})
 			if err != nil {
 				return err
 			}
 
-			text := "😵 " + question.MSG_FORGOT
+			text := "Сложно · оценка сохранена"
+			style := telebot.ButtonStyleDanger
 			if correct {
-				text = "✅ " + question.MSG_REMEMBER + " " + question.TimeLeft(time.Until(state.Next))
+				text = "Легко · повтор через " + question.TimeLeft(time.Until(state.Next))
+				style = telebot.ButtonStyleSuccess
 			}
 
-			if err = c.Edit(&telebot.ReplyMarkup{InlineKeyboard: [][]telebot.InlineButton{{{Text: text, Data: strconv.FormatInt(questionID, 10)}}}}); err != nil && !errors.Is(err, telebot.ErrMessageNotModified) {
+			questionKey := strconv.FormatInt(questionID, 10)
+			m := &telebot.ReplyMarkup{}
+			m.Inline(m.Row(telebot.Btn{Text: text, Data: questionKey, Style: style}),
+				m.Row(m.Data(question.BtnEdit, question.INLINE_EDIT_QUESTION, questionKey)))
+			if err = c.Edit(m); err != nil && !errors.Is(err, telebot.ErrMessageNotModified) {
 				return err
 			}
 
-			if !correct {
-				return nil
-			}
-
-			card, err := a.service.Card(ctx, id, questionID)
-			if err != nil || card.Task {
-				return err
-			}
-
-			next, err := a.service.Nearest(ctx, id)
-			if err != nil {
-				return err
-			}
-
-			if next.After(time.Now().Add(time.Minute)) {
-				return sendNextTime(c, next)
-			}
-
+			nextCard = owner != ""
 			return nil
 		})
+		if err != nil || !nextCard {
+			return err
+		}
+
+		_, err = a.dispatch.SendDue(getContext(c), learner.ID(c.Sender().ID))
+		if errors.Is(err, study.ErrCardPending) {
+			return nil
+		}
+		return err
 	}
 }
 
@@ -197,32 +216,35 @@ func (a Review) Poll(c telebot.Context) error {
 }
 
 func (a Review) Next(c telebot.Context) error {
-	var next time.Time
+	id := learner.ID(c.Sender().ID)
+	var (
+		sent bool
+		next time.Time
+	)
 
 	err := a.observe(getContext(c), func(ctx context.Context) error {
 		var err error
-
-		next, err = a.service.Next(ctx, learner.ID(c.Sender().ID))
-
+		sent, err = a.dispatch.SendNext(ctx, id)
+		if err != nil || sent {
+			return err
+		}
+		next, err = a.service.Nearest(ctx, id)
 		return err
 	})
-	if err != nil {
-		return c.Send("Не удалось получить срок следующего повторения.")
+
+	switch {
+	case sent:
+		return nil
+	case errors.Is(err, study.ErrCardPending):
+		return nil
+	case err != nil:
+		return c.Send("Не удалось получить вопрос для повторения. Попробуйте ещё раз.")
+	case next.IsZero():
+		return c.Send("📚 <b>Повторять пока нечего</b>\n\nДобавьте вопрос или возобновите повторение в разделе «Мои вопросы».", telebot.ModeHTML)
+	default:
+		text := fmt.Sprintf("⏳ <b>Следующий вопрос будет через %s</b>", question.TimeLeft(max(0, time.Until(next))))
+		return c.Send(text, telebot.ModeHTML)
 	}
-
-	if err = c.Send(question.MSG_NEXT_QUESTION); err != nil {
-		return err
-	}
-
-	if next.After(time.Now()) {
-		return sendNextTime(c, next)
-	}
-
-	return nil
-}
-
-func sendNextTime(c telebot.Context, next time.Time) error {
-	return c.Send(fmt.Sprintf("⏳ Следующий вопрос будет доступен через: %s", question.TimeLeft(time.Until(next))))
 }
 
 func (a Review) Drop(c telebot.Context) error {
@@ -267,9 +289,9 @@ func (a Review) cardActionWithData(c telebot.Context, data string, action func(c
 	}
 
 	if err != nil {
-		message := "Не удалось выполнить действие."
+		message := "Не получилось обновить карточку. Попробуйте ещё раз."
 		if errors.Is(err, study.ErrStale) {
-			message = "Эта карточка уже не ожидает ответа."
+			message = "Эта карточка больше не ждёт оценки."
 		}
 
 		return c.Respond(&telebot.CallbackResponse{Text: message})

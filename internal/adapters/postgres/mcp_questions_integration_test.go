@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"bot/internal/adapters/postgres"
@@ -19,6 +20,12 @@ func TestMCPQuestionsIntegration(t *testing.T) {
 	cards := catalog.NewMCPCardService(postgres.NewQuestionCRUD(conn), question.Card)
 	botCatalog := postgres.NewCatalogStore(conn, nil)
 	scope := ports.CRUDScope{LearnerID: 21}
+	tooLong := strings.Repeat("я", question.MaxTextLength+1)
+
+	_, err := cards.Create(ctx, scope, question.State{TagID: 1, Text: tooLong, Answers: []question.Answer{{Text: "да", Correct: true}}})
+	if !errors.Is(err, question.ErrTextTooLong) {
+		t.Fatalf("create oversized card: %v", err)
+	}
 
 	original, err := cards.Get(ctx, scope, ports.QuestionCriteria{ID: 1})
 	if err != nil || len(original.Answers) != 1 {
@@ -66,6 +73,10 @@ func TestMCPQuestionsIntegration(t *testing.T) {
 			return err
 		}, ports.ErrCRUDNotFound},
 		{"wrong kind delete", func() error { return cards.Delete(ctx, scope, 2) }, ports.ErrCRUDNotFound},
+		{"oversized title", func() error {
+			_, err := cards.Update(ctx, scope, question.State{ID: saved.ID, Text: tooLong}, ports.QuestionText)
+			return err
+		}, question.ErrTextTooLong},
 		{"foreign answer", func() error {
 			foreign := question.Answer{ID: original.Answers[0].ID, Text: "да", Correct: true}
 
@@ -108,5 +119,15 @@ func TestMCPQuestionsIntegration(t *testing.T) {
 	var deleted bool
 	if err := conn.QueryRowContext(ctx, "SELECT deleted_at IS NOT NULL FROM users_questions WHERE id=$1", progressID).Scan(&deleted); err != nil || !deleted {
 		t.Fatalf("progress removed = %v, error = %v", deleted, err)
+	}
+
+	if _, err := conn.ExecContext(ctx, "UPDATE questions SET question=$1 WHERE id=1", tooLong); err != nil {
+		t.Fatal(err)
+	}
+	answer := original.Answers[0]
+	answer.Text = "новый ответ"
+	legacy, err := cards.Update(ctx, scope, question.State{ID: 1, Answers: []question.Answer{answer}}, ports.QuestionAnswers)
+	if err != nil || legacy.Text != tooLong || len(legacy.Answers) != 1 || legacy.Answers[0].Text != answer.Text {
+		t.Fatalf("answer update for existing oversized card failed: %v", err)
 	}
 }

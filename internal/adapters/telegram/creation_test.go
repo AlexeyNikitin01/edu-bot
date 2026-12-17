@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 	"bot/internal/domain/question"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 type catalogContext struct {
@@ -59,42 +58,16 @@ func (w *catalogFakeWriter) Create(_ context.Context, _ string, build func(int64
 func TestCatalogTransport(t *testing.T) {
 	run := func(ctx context.Context, call func(context.Context) error) error { return call(ctx) }
 
-	for _, tt := range []struct {
-		name, text string
-		file       bool
-		writes     int
-		want       string
-	}{
-		{"импорт сообщения", "a;Go;ответ\nb;Go;", false, 1, "Строка 2"},
-		{"импорт CSV-файла", "a;Go;ответ", true, 1, "Успешно добавлено: 1"},
-		{"ошибка разбора всего содержимого", "a;Go;ответ\nb;Go", true, 0, "разобрать CSV"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			drafts, writer := &catalogFakeDraft{}, &catalogFakeWriter{}
-			a := NewCatalog(catalog.NewCreation(drafts, writer, time.Now), nil, run, run)
-			a.openFile = func(telebot.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(tt.text)), nil }
-
-			c := &catalogContext{identityContext: identityContext{sender: &telebot.User{ID: 21}}, input: &telebot.Message{Text: tt.text}}
-			if tt.file {
-				c.input.Document = &telebot.Document{FileName: "input.csv"}
-			}
-
-			if err := a.Import(c); err != nil || len(writer.rows) != tt.writes || !strings.Contains(c.message, tt.want) {
-				t.Fatalf("записи %v, сообщение %q, ошибка %v", writer.rows, c.message, err)
-			}
-		})
-	}
-
 	t.Run("кнопка тега и отмена", func(t *testing.T) {
 		drafts, writer := &catalogFakeDraft{}, &catalogFakeWriter{}
-		a := NewCatalog(catalog.NewCreation(drafts, writer, time.Now), func(c telebot.Context) error { return c.Send("список тегов") }, run, run)
+		a := NewCatalog(catalog.NewCreation(drafts, writer, time.Now), func(c telebot.Context) error { return c.Send("список тегов") }, run)
 
 		c := &catalogContext{identityContext: identityContext{sender: &telebot.User{ID: 21}}, input: &telebot.Message{}, data: "Go"}
 		if err := a.Begin(c); err != nil || c.message != "список тегов" {
 			t.Fatalf("начало: %q %v", c.message, err)
 		}
 
-		if err := a.SelectTag(c); err != nil || !strings.Contains(c.message, "Вы выбрали: Go") {
+		if err := a.SelectTag(c); err != nil || !strings.Contains(c.message, "Тег: <i>Go</i>") {
 			t.Fatalf("тег: %q %v", c.message, err)
 		}
 

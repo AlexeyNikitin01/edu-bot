@@ -15,10 +15,11 @@ var (
 )
 
 type Card struct {
-	ID                int64
-	TagID             int64
-	Text, Tag, Answer string
-	Active, Task      bool
+	ID                    int64
+	TagID                 int64
+	Text, Tag, Answer     string
+	Active, Task          bool
+	Shown, Correct, Wrong int64
 }
 
 type Rating struct {
@@ -41,7 +42,8 @@ type Reviews interface {
 
 type DueCards interface {
 	DueLearners(context.Context, time.Time) ([]learner.ID, error)
-	DueCard(context.Context, learner.ID, time.Time) (Card, error)
+	DueCard(ctx context.Context, id learner.ID, now time.Time, previousQuestion int64) (Card, error)
+	RecordShown(context.Context, learner.ID, Card) error
 }
 
 type Claim struct {
@@ -50,7 +52,7 @@ type Claim struct {
 }
 
 type Reservations interface {
-	Acquire(context.Context, learner.ID, Claim) (bool, error)
+	Replace(ctx context.Context, id learner.ID, current, next Claim) (bool, error)
 	Current(context.Context, learner.ID) (Claim, error)
 	Release(context.Context, learner.ID, Claim) error
 }

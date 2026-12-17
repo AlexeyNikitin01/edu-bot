@@ -2,6 +2,7 @@ package question
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -13,8 +14,12 @@ const (
 	Task
 )
 
+// MaxTextLength is measured in UTF-16 code units to fit question lists in Telegram.
+const MaxTextLength = 1000
+
 var (
 	ErrInvalidQuestion = errors.New("недопустимый вопрос или набор ответов")
+	ErrTextTooLong     = fmt.Errorf("Текст вопроса должен содержать не более %d символов.", MaxTextLength)
 	ErrAnswerNotFound  = errors.New("ответ не принадлежит вопросу или удалён")
 	ErrDeleted         = errors.New("вопрос удалён")
 )
@@ -33,6 +38,10 @@ type Aggregate struct {
 }
 
 func NewAggregate(tagID int64, text string, answers []string) (*Aggregate, error) {
+	if err := ValidateTextLength(text); err != nil {
+		return nil, err
+	}
+
 	kind := Card
 	if strings.HasPrefix(text, "ЗАДАЧА") {
 		kind = Task
@@ -44,6 +53,20 @@ func NewAggregate(tagID int64, text string, answers []string) (*Aggregate, error
 	}
 
 	return buildAggregate(State{TagID: tagID, Text: text, Kind: kind, Answers: children})
+}
+
+func ValidateTextLength(text string) error {
+	length := 0
+	for _, r := range text {
+		length++
+		if r > 0xffff {
+			length++
+		}
+		if length > MaxTextLength {
+			return ErrTextTooLong
+		}
+	}
+	return nil
 }
 
 func Restore(state State) (*Aggregate, error) {
@@ -107,6 +130,12 @@ func (q *Aggregate) Rename(text string) error {
 
 	if strings.TrimSpace(text) == "" {
 		return ErrInvalidQuestion
+	}
+	if text == q.state.Text {
+		return nil
+	}
+	if err := ValidateTextLength(text); err != nil {
+		return err
 	}
 
 	q.state.Text = text

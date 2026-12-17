@@ -75,6 +75,9 @@ func resolveQuestionTag(ctx context.Context, tx *sql.Tx, name string) (int64, bo
 }
 
 func insertQuestion(ctx context.Context, tx *sql.Tx, entity question.State, state progress.State) error {
+	if err := question.ValidateTextLength(entity.Text); err != nil {
+		return err
+	}
 	var id int64
 
 	err := tx.QueryRowContext(ctx, `

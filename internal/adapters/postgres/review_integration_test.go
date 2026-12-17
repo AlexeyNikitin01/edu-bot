@@ -26,7 +26,7 @@ func TestReviewStore(t *testing.T) {
 	store := postgres.NewReviewStore(conn, nil)
 	now := time.Now()
 
-	card, err := store.DueCard(ctx, 21, now)
+	card, err := store.DueCard(ctx, 21, now, 0)
 	if err != nil || card.ID != 201 {
 		t.Fatalf("карточка %+v, ошибка %v", card, err)
 	}
@@ -75,7 +75,7 @@ func TestReviewStore(t *testing.T) {
 
 	exec("UPDATE tags SET is_pause=true WHERE id=101")
 
-	if _, err = store.DueCard(ctx, 21, now); !errors.Is(err, ports.ErrNotFound) {
+	if _, err = store.DueCard(ctx, 21, now, 0); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("пауза не учтена: %v", err)
 	}
 }

@@ -80,20 +80,6 @@ func (r *Review) Rate(ctx context.Context, id learner.ID, rating ports.Rating) (
 	return state, nil
 }
 
-func (r *Review) Next(ctx context.Context, id learner.ID) (time.Time, error) {
-	claim, err := r.reservations.Current(ctx, id)
-	if err != nil {
-		return time.Time{}, err
-	}
-
-	next, err := r.Nearest(ctx, id)
-	if err != nil || claim.Owner == "" {
-		return next, err
-	}
-
-	return next, r.reservations.Release(ctx, id, claim)
-}
-
 func (r *Review) Nearest(ctx context.Context, id learner.ID) (time.Time, error) {
 	return r.repo.Nearest(ctx, id, r.now())
 }

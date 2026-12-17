@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"testing"
 
+	"bot/internal/adapters/telegram/question"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 func TestReviewTransport(t *testing.T) {
@@ -36,15 +37,23 @@ func TestReviewTransport(t *testing.T) {
 		}
 	}
 
-	card := ports.Card{ID: 21, Text: "текст", Answer: "ответ"}
-	if reviewText(card, false) != ": текст" || reviewText(card, true) != ": текст\n\nответ" {
+	card := ports.Card{ID: 21, Tag: "Go & SQL", Text: "x < y", Answer: "<ответ>"}
+	preview := "<b>🔁 Вопрос</b>\n<i>Go &amp; SQL</i>\n\nx &lt; y"
+	stats := "\n\n<b>Статистика</b>\nПоказов: 0 · Верно: 0 · Неверно: 0"
+	if reviewText(card, false) != preview+stats || reviewText(card, true) != preview+"\n\n<b>Ответ</b>\n<blockquote>&lt;ответ&gt;</blockquote>"+stats {
 		t.Fatal("видимость ответа нарушена")
 	}
 
-	for _, row := range reviewButtons(card, "token", false).InlineKeyboard {
-		for _, button := range row {
-			if button.Data != "21:token" {
-				t.Fatalf("потерян резерв в кнопке: %+v", button)
+	for _, show := range []bool{false, true} {
+		rows := reviewButtons(card, "token", show).InlineKeyboard
+		if edit := rows[0][1]; edit.Unique != question.INLINE_EDIT_QUESTION || edit.Data != "21" {
+			t.Fatalf("кнопка редактирования вопроса: %+v", edit)
+		}
+		for _, row := range rows {
+			for _, button := range row {
+				if button.Unique != question.INLINE_EDIT_QUESTION && button.Data != "21:token" {
+					t.Fatalf("потерян резерв в кнопке: %+v", button)
+				}
 			}
 		}
 	}

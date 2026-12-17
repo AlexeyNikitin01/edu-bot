@@ -2,24 +2,16 @@ package task
 
 const (
 	// Button texts
-	BtnShowAnswer  = "📝 Показать ответ"
-	BtnTurnAnswer  = "📝 Скрыть ответ"
-	BtnNextTask    = "➡️ Следующая"
-	BtnSkipTask    = "⏩"
-	BtnRepeatLabel = "🔔"
-	BtnEduLabel    = "💤"
-	BtnEdit        = "✏️"
-	BtnDelete      = "🗑️"
-	BtnEasy        = "✅"
-	BtnForgot      = "❌"
+	BtnNextTask = "Следующая задача →"
+	BtnSkipTask = "Пропустить"
 
 	// Messages
 	MsgChoiceSaved             = "Выбор сохранён!\n\n"
 	MsgTaskSkipped             = "⏩ Вопрос пропущен!\n\n"
-	MsgAllTasksCompleted       = "🎉 Все вопросы завершены! Вы великолепны!"
-	MsgNoTagsAvailable         = "📝 У вас пока нет тегов. Создайте первый вопрос!"
+	MsgAllTasksCompleted       = "По этому тегу больше нет доступных задач."
+	MsgNoTagsAvailable         = "Список тегов пока пуст. Тег можно добавить при создании вопроса."
 	MsgTagQuestion             = "%s: %s"
-	MSG_SUCESS_DELETE_QUESTION = "Задача удалена"
+	MSG_SUCESS_DELETE_QUESTION = "Задача удалена."
 
 	// Inline button unique identifiers
 	INLINE_REMEMBER_HIGH_TASK = "high_task"

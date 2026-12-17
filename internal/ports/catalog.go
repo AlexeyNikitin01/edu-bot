@@ -3,7 +3,6 @@ package ports
 import (
 	"context"
 	"errors"
-	"time"
 
 	"bot/internal/domain/learner"
 	"bot/internal/domain/question"
@@ -16,7 +15,6 @@ type QuestionRow struct {
 	ID     int64
 	Text   string
 	Active bool
-	Next   time.Time
 }
 
 type QuestionDetail struct {
@@ -24,7 +22,33 @@ type QuestionDetail struct {
 	Tag   string
 }
 
+type BrowseKind uint8
+
+const (
+	BrowseTags BrowseKind = iota
+	BrowseQuestions
+	BrowseTasks
+	BrowseTaskTags
+)
+
+type BrowseFilter struct {
+	Kind        BrowseKind
+	Query       string
+	TagID       int64
+	CreatedDays int
+	Pause       int // 0 — все, 1 — активные, 2 — на паузе
+	Due         int // 0 — все, 1 — готовы, 2 — позже
+}
+
+type BrowseRow struct {
+	ID     int64
+	Title  string
+	Tag    string
+	Active bool
+}
+
 type CatalogRead interface {
+	Browse(context.Context, learner.ID, BrowseFilter, int) (Page[BrowseRow], error)
 	Tags(context.Context, learner.ID, int) (Page[tag.TopicState], error)
 	Questions(context.Context, learner.ID, string, int) (Page[QuestionRow], error)
 	Question(context.Context, learner.ID, int64) (QuestionDetail, error)

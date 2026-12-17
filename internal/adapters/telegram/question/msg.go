@@ -1,7 +1,7 @@
 package question
 
 const (
-	MSG_SUCESS_DELETE_QUESTION = "🤫Вопрос удален👁"
+	MSG_SUCESS_DELETE_QUESTION = "Карточка удалена."
 
 	INLINE_BTN_REPEAT_QUESTION                 = "toggle_repeat"
 	INLINE_BTN_DELETE_QUESTION                 = "delete_question"
@@ -24,69 +24,40 @@ const (
 
 	INLINE_NAME_DELETE_AFTER_POLL = "🗑️"
 	INLINE_NAME_REPEAT_AFTER_POLL = "️ПОВТОРЕНИЕ"
-	INLINE_NAME_DELETE            = "🗑️"
+	INLINE_NAME_DELETE            = "Удалить"
 
-	MSG_GRETING = "Добро пожаловать!\n\n" +
-		"🤖 Этот бот предназначен для интервального повторения собственной базы вопросов. Бот сам отправляет периодически вопросы!\n\n" +
-		"🤖 Напиши при создании вопроса 'ЗАДАЧА' перед ним и ты можешь получать случайную задачу по нажатию на кнопку. Удобно для leetCode😇\n\n" +
-		"✨ Выберите действие с помощью кнопок ниже:\n\n" +
-		"🔹 \"➕ Вопрос\" — Создать новый вопрос вручную.\n\n" +
-		"🔹 \"➕ Вопросы CSV\" — Массовая загрузка вопросов из файла CSV.\n\n" +
-		"🔹 \"📚 Управление\" — Просмотр и редактирование существующих вопросов.\n\n" +
-		"🔹 \"🧐 Получить задачу\" — Получить случайную задачу для немедленного решения. Удобно для работы с конкретными задачами!\n\n" +
-		"🔹 \"🌀 Дальше\" — Получить случайный вопрос для проверки знаний!"
-
-	MSG_CSV = `📤 Отправьте CSV данные (файл или текст):
-
-    Формат:
-    Вопрос;Тег;Правильный ответ[;Другие ответы...]
-    
-    Если в вопросе/ответе есть ";", заключите его в кавычки:
-    "Вопрос с ; внутри";Тег;"Ответ с ;"
-    
-    Примеры:
-    1. Простой: Что такое GPT?;AI;Generative Pre-trained Transformer
-    2. Сложный: "Что выведет: x++; y--;?";Программирование;"1; 2; 3"`
+	MSG_GRETING = "📚 <b>Повторение и практика</b>\n\n" +
+		"<b>🔁 Повторить вопрос</b> — получить готовый вопрос или узнать, сколько осталось ждать.\n" +
+		"<b>🧩 Решить задачу</b> — выбрать тег и задачу.\n\n" +
+		"<i>Чтобы добавить карточку в практику, начните её текст со слова «ЗАДАЧА».</i>"
 
 	CMD_START         = "/start"
 	CMD_CANCEL string = "/cancel"
 
-	MSG_FORGOT        = "СЛОЖНО"
-	MSG_REMEMBER      = "ЛЕГКО"
-	MSG_NEXT_QUESTION = "😎"
-	BtnShowAnswer     = "📝 Показать ответ"
+	MSG_FORGOT      = "Сложно"
+	MSG_REMEMBER    = "Легко"
+	BtnShowAnswer   = "Показать ответ"
+	BtnHideAnswer   = "Скрыть ответ"
+	BtnPauseRepeat  = "На паузу"
+	BtnResumeRepeat = "Возобновить"
+	BtnEdit         = "Изменить"
 
 	// Сообщения для добавления вопросов
-	MSG_ADD_QUESTION                   = "✍️ Напишите вопрос или нажмите /cancel для отмены"
-	MSG_ADD_CORRECT_ANSWER             = "✍✅ Введите правильный ответ или нажмите /cancel для отмены: "
-	MSG_CANCEL                         = "Вы отменили действие👊!"
-	MSG_SUCCESS                        = "✅ Успех!"
+	MSG_ADD_QUESTION                   = "✍️ <b>Напишите вопрос</b>\n<i>Шаг 2 из 3</i>\n\nЧтобы выйти, отправьте /cancel."
+	MSG_ADD_CORRECT_ANSWER             = "✍️ <b>Напишите правильный ответ</b>\n<i>Шаг 3 из 3</i>\n\nЧтобы выйти, отправьте /cancel."
+	MSG_CANCEL                         = "Действие отменено. Вы снова в главном меню."
+	MSG_SUCCESS                        = "Вопрос сохранён и добавлен в расписание повторений."
 	MSG_EDIT                           = "<b>Введите новое значение для или нажмите /cancel для отмены:</b>\n\n "
-	MSG_SUCCESS_UPDATE_NAME_QUESTION   = "Вопрос обновлен"
-	MSG_SUCCESS_UPDATE_ANSWER          = "Ответ обновлен"
-	MSG_SUCCESS_UPDATE_TAG_BY_QUESTION = "Тэг для вопроса обновлен"
+	MSG_SUCCESS_UPDATE_NAME_QUESTION   = "Текст вопроса сохранён."
+	MSG_SUCCESS_UPDATE_ANSWER          = "Новый ответ сохранён."
+	MSG_SUCCESS_UPDATE_TAG_BY_QUESTION = "Вопрос перенесён в другой тег."
 	MSG_ADD_TAG                        = "🏷 Введите свой тэг или выберите из списка, или нажмите /cancel для отмены: "
-	MSG_SUCCESS_UPDATE_TAG             = "Тэг обновлен"
+	MSG_SUCCESS_UPDATE_TAG             = "Название тега сохранено."
 	MSG_EDIT_TAG_BY_QUESTION           = "Выберите или введите свой тэг или нажмите /cancel для отмены: "
-
-	// Сообщения для CSV
-	MSG_CSV_INVALID_FILE       = "📛 Пожалуйста, отправьте файл с расширением .csv"
-	MSG_CSV_FILE_LOAD_ERROR    = "❌ Не удалось загрузить файл: "
-	MSG_CSV_INVALID_FORMAT     = "ℹ️ Пожалуйста, отправьте CSV файл или текст в формате CSV"
-	MSG_CSV_PARSE_ERROR        = "❌ Ошибка разбора CSV: %v"
-	MSG_CSV_SUCCESS_TEMPLATE   = "✅ Успешно добавлено: %d"
-	MSG_CSV_ERRORS_TEMPLATE    = "\n❌ Ошибок: %d"
-	MSG_CSV_ERRORS_LIST_HEADER = "\n\nСписок ошибок:\n"
-	MSG_CSV_ERRORS_TRUNCATED   = "\n\nПервые 5 ошибок из %d:\n%s"
-	MSG_CSV_ADVICE_TEXT        = "\n\nℹ️ Совет: Для текста с ; используйте кавычки: \"Текст с ; внутри\""
-	MSG_CSV_ALL_FAILED         = "❌ Не удалось добавить ни одного вопроса. Проверьте формат данных"
-	MSG_CSV_MIN_FIELDS_ERROR   = "• Строка %d: требуется минимум 3 поля (вопрос;тег;правильный ответ)"
-	MSG_CSV_EMPTY_FIELDS_ERROR = "• Строка %d: вопрос, тег и правильный ответ не могут быть пустыми"
-	MSG_CSV_FORMAT_EXAMPLE     = "Пример правильного формата:\n\"Вопрос с ; внутри\";Тег;\"Ответ с ;\"\nОбычный вопрос;Тег;Ответ"
 
 	// Сообщения для списка вопросов
 	MSG_LIST_QUESTION = "ВОПРОСЫ: "
-	MSG_BACK_TAGS     = "НАЗАД К ТЭГАМ"
+	MSG_BACK_TAGS     = "← К тегам"
 
 	// Константы пагинации вопросов
 	QuestionsPerPage = 10

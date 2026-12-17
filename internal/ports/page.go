@@ -13,4 +13,5 @@ func (p Page[T]) Pages() int {
 	return max(1, (p.Total+p.Size-1)/p.Size)
 }
 
-const PageSize = 10
+const PageSize = 2
+const QuestionPageSize = 3

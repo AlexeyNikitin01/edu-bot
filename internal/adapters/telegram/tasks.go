@@ -6,13 +6,12 @@ import (
 	"strconv"
 
 	"bot/internal/adapters/telegram/question"
-	"bot/internal/adapters/telegram/tags"
 	"bot/internal/adapters/telegram/task"
 	"bot/internal/application/study"
 	"bot/internal/domain/learner"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 const PracticeTopic = "practice_topic"
@@ -24,30 +23,6 @@ type Tasks struct {
 
 func NewTasks(service study.Practice, observe func(context.Context, func(context.Context) error) error) Tasks {
 	return Tasks{service: service, observe: observe}
-}
-
-func (a Tasks) Topics(c telebot.Context) error {
-	return a.action(c, func(ctx context.Context, id learner.ID) error {
-		topics, err := a.service.Topics(ctx, id)
-		if err != nil {
-			return err
-		}
-
-		if len(topics) == 0 {
-			return c.Send(task.MsgNoTagsAvailable)
-		}
-
-		keyboard := &telebot.ReplyMarkup{}
-
-		rows := make([]telebot.Row, 0, len(topics))
-		for _, topic := range topics {
-			rows = append(rows, keyboard.Row(keyboard.Data(topic.Name, PracticeTopic, strconv.FormatInt(topic.ID, 10))))
-		}
-
-		keyboard.Inline(rows...)
-
-		return c.Send(tags.MSG_LIST_TAGS, keyboard)
-	})
 }
 
 func (a Tasks) Next(byID bool) telebot.HandlerFunc {
@@ -69,9 +44,19 @@ func (a Tasks) Next(byID bool) telebot.HandlerFunc {
 				return err
 			}
 
-			return c.Send(reviewText(card, false), telebot.ModeMarkdownV2, taskButtons(card, false))
+			return c.Send(taskText(card, false), telebot.ModeHTML, taskButtons(card, false))
 		})
 	}
+}
+
+func (a Tasks) Open(c telebot.Context) error {
+	return a.forQuestion(func(ctx context.Context, c telebot.Context, id learner.ID, q int64) error {
+		card, err := a.service.Card(ctx, id, q)
+		if err != nil {
+			return err
+		}
+		return c.Send(taskText(card, false), telebot.ModeHTML, taskButtons(card, false))
+	})(c)
 }
 
 func (a Tasks) View(show bool) telebot.HandlerFunc {
@@ -81,7 +66,7 @@ func (a Tasks) View(show bool) telebot.HandlerFunc {
 			return err
 		}
 
-		return c.Edit(reviewText(card, show), telebot.ModeMarkdownV2, taskButtons(card, show))
+		return c.Edit(taskText(card, show), telebot.ModeHTML, taskButtons(card, show))
 	})
 }
 
@@ -96,7 +81,7 @@ func (a Tasks) Skip(c telebot.Context) error {
 			return err
 		}
 
-		return c.Edit(reviewText(card, false), telebot.ModeMarkdownV2, taskButtons(card, false))
+		return c.Edit(taskText(card, false), telebot.ModeHTML, taskButtons(card, false))
 	})(c)
 }
 
@@ -107,7 +92,7 @@ func (a Tasks) Rate(correct bool) telebot.HandlerFunc {
 			return err
 		}
 
-		return c.Edit(reviewText(card, true), telebot.ModeMarkdownV2, taskNavigation(card))
+		return c.Edit(taskText(card, true), telebot.ModeHTML, taskNavigation(card))
 	})
 }
 
@@ -118,7 +103,7 @@ func (a Tasks) Toggle(c telebot.Context) error {
 			return err
 		}
 
-		return c.Edit(reviewText(card, false), telebot.ModeMarkdownV2, taskButtons(card, false))
+		return c.Edit(taskText(card, false), telebot.ModeHTML, taskButtons(card, false))
 	})(c)
 }
 
@@ -162,28 +147,32 @@ func (a Tasks) action(c telebot.Context, action func(context.Context, learner.ID
 		return c.Send(task.MsgAllTasksCompleted)
 	}
 
-	return c.Send("Не удалось выполнить действие с задачей.")
+	return c.Send("Не получилось обновить задачу. Попробуйте ещё раз.")
+}
+
+func taskText(card ports.Card, show bool) string {
+	return cardText(card, "🧩 Задача", show)
 }
 
 func taskButtons(card ports.Card, show bool) *telebot.ReplyMarkup {
 	keyboard := &telebot.ReplyMarkup{}
 	wire := strconv.FormatInt(card.ID, 10)
 
-	answer := keyboard.Data(task.BtnShowAnswer, task.INLINE_SHOW_ANSWER_TASK, wire)
+	answer := keyboard.Data(question.BtnShowAnswer, task.INLINE_SHOW_ANSWER_TASK, wire)
 	if show {
-		answer = keyboard.Data(task.BtnTurnAnswer, task.INLINE_TURN_ANSWER_TASK, wire)
+		answer = keyboard.Data(question.BtnHideAnswer, task.INLINE_TURN_ANSWER_TASK, wire)
 	}
 
-	label := task.BtnRepeatLabel
+	label := question.BtnResumeRepeat
 	if card.Active {
-		label = task.BtnEduLabel
+		label = question.BtnPauseRepeat
 	}
 
-	keyboard.Inline(keyboard.Row(answer),
-		keyboard.Row(keyboard.Data(task.BtnEasy, task.INLINE_REMEMBER_HIGH_TASK, wire),
-			keyboard.Data(task.BtnSkipTask, task.INLINE_SKIP_TASK, wire), keyboard.Data(task.BtnForgot, task.INLINE_FORGOT_HIGH_TASK, wire)),
-		keyboard.Row(keyboard.Data(label, task.INLINE_BTN_REPEAT_TASK_AFTER_POLL, wire), keyboard.Data(task.BtnDelete, task.INLINE_BTN_DELETE_TASK_AFTER_POLL, wire),
-			keyboard.Data(task.BtnEdit, question.INLINE_EDIT_QUESTION, wire)))
+	keyboard.Inline(keyboard.Row(answer, keyboard.Data(task.BtnSkipTask, task.INLINE_SKIP_TASK, wire)),
+		ratingRow(task.INLINE_REMEMBER_HIGH_TASK, task.INLINE_FORGOT_HIGH_TASK, wire),
+		keyboard.Row(keyboard.Data(question.BtnEdit, question.INLINE_EDIT_QUESTION, wire),
+			keyboard.Data(label, task.INLINE_BTN_REPEAT_TASK_AFTER_POLL, wire),
+			keyboard.Data(question.INLINE_NAME_DELETE, task.INLINE_BTN_DELETE_TASK_AFTER_POLL, wire)))
 
 	return keyboard
 }

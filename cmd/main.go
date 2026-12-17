@@ -22,7 +22,7 @@ import (
 	"bot/migrations"
 
 	"github.com/redis/go-redis/v9"
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 func main() {
@@ -66,7 +66,7 @@ func main() {
 		postgres.NewQuestionWriter(db, signals.For(telemetry.PostgresQuestion)),
 		time.Now,
 	)
-	catalogAdapter := telegram.NewCatalog(create, nil, signals.For(telemetry.CreateQuestion), signals.For(telemetry.ImportQuestions))
+	catalogAdapter := telegram.NewCatalog(create, nil, signals.For(telemetry.CreateQuestion))
 	catalogStore := postgres.NewCatalogStore(db, signals.For(telemetry.PostgresCatalog))
 	tags := signals.WrapCRUD(postgres.NewTagCRUD(db), telemetry.CRUDTag)
 	management := catalog.NewManagement(catalogStore, catalogStore, create).WithTagUpdater(tags)
@@ -76,7 +76,7 @@ func main() {
 	review := study.NewReview(reviewStore, reservations, time.Now, rand.Intn)
 	dispatch := study.NewDispatch(reviewStore, reservations, telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)), time.Now)
 	practice := study.NewPractice(postgres.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
-	telegram.StartBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)))
+	telegram.StartBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)))
 
 	// gracefully shutdown
 	workerContext, cancel := context.WithCancel(ctx)

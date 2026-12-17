@@ -9,7 +9,7 @@ import (
 	"bot/internal/domain/learner"
 	"bot/internal/ports"
 
-	"gopkg.in/telebot.v3"
+	"gopkg.in/telebot.v4"
 )
 
 type identityContext struct {
@@ -44,9 +44,9 @@ func TestIdentityMiddleware(t *testing.T) {
 		next    bool
 	}{
 		{"старый опрос без чата", &telebot.User{ID: 21}, nil, "", true},
-		{"блокировка", &telebot.User{ID: 21}, enrollment.ErrBlocked, "ВЫ ЗАБЛОКИРОВАНЫ!", false},
-		{"новый учащийся без чата", &telebot.User{ID: 21}, enrollment.ErrChatRequired, "Произошла ошибка при авторизации: пустой чат", false},
-		{"внутренняя ошибка", &telebot.User{ID: 21}, errors.New("private error"), "Произошла ошибка при авторизации: невозможно получить пользователя", false},
+		{"блокировка", &telebot.User{ID: 21}, enrollment.ErrBlocked, "Доступ к боту отключён.", false},
+		{"новый учащийся без чата", &telebot.User{ID: 21}, enrollment.ErrChatRequired, "Откройте личный чат с ботом и отправьте /start.", false},
+		{"внутренняя ошибка", &telebot.User{ID: 21}, errors.New("private error"), "Не получилось загрузить ваш профиль. Попробуйте снова чуть позже.", false},
 		{"событие без отправителя", nil, nil, "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
