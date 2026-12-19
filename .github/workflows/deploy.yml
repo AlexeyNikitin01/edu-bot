@@ -135,6 +135,11 @@ jobs:
               exit 1
             fi
 
+            phase='Check SQLite storage'
+            printf '==> %s\n' "$phase"
+            chmod 0755 "$incoming/edu"
+            (cd "$app_dir" && "$incoming/edu" -check-storage)
+
             phase='Install bot and systemd service'
             printf '==> %s\n' "$phase"
             unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -154,7 +159,6 @@ jobs:
             WantedBy=default.target
             UNIT
             systemctl --user daemon-reload
-            chmod 0755 "$incoming/edu"
             mv -fT -- "$incoming/edu" "$app_dir/edu"
             rmdir "$incoming"
 

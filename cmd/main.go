@@ -3,29 +3,46 @@ package main
 import (
 	"context"
 	"database/sql"
+	"flag"
 	"log"
 	"math/rand"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"bot/internal/adapters/postgres"
 	draftredis "bot/internal/adapters/redis"
 	"bot/internal/adapters/scheduler"
+	"bot/internal/adapters/sqlite"
 	"bot/internal/adapters/telegram"
 	"bot/internal/adapters/telemetry"
 	"bot/internal/application/catalog"
 	"bot/internal/application/enrollment"
 	"bot/internal/application/study"
 	"bot/internal/config"
-	"bot/migrations"
 
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/telebot.v4"
 )
 
 func main() {
+	checkStorage := flag.Bool("check-storage", false, "check the SQLite configuration and exit")
+	flag.Parse()
+
+	if *checkStorage {
+		cfg := config.GetConfig()
+		if !databaseFileExists(cfg.SQLite.Path) {
+			log.Fatalf("Файл SQLite отсутствует или пуст: %q. Подготовьте данные до замены бинарника", cfg.SQLite.Path)
+		}
+
+		db := ConnectDB(context.Background(), cfg)
+		if err := db.Close(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	log.Println("Starting bot...")
 
 	ctx := context.Background()
@@ -33,7 +50,7 @@ func main() {
 	// инициализация подключений к сторонним модулям
 	cfg := config.GetConfig()
 
-	db := ConnectDB(ctx, cfg.PSQL)
+	db := ConnectDB(ctx, cfg)
 	defer db.Close()
 
 	redisClient := ConnectRedis(ctx, cfg.CACHE)
@@ -57,25 +74,25 @@ func main() {
 		}
 	}()
 
-	enroll := enrollment.New(postgres.NewLearners(db, signals.For(telemetry.PostgresLearner)))
+	enroll := enrollment.New(sqlite.NewLearners(db, signals.For(telemetry.PostgresLearner)))
 
 	// инициализация сервисов
 	// запуск транспортного слоя
 	create := catalog.NewCreation(
 		draftredis.NewCRUDDrafts(signals.WrapCRUD(draftredis.NewDraftRepository(redisClient, cfg.CACHE.GetTTL()), telemetry.CRUDDraft)),
-		postgres.NewQuestionWriter(db, signals.For(telemetry.PostgresQuestion)),
+		sqlite.NewQuestionWriter(db, signals.For(telemetry.PostgresQuestion)),
 		time.Now,
 	)
 	catalogAdapter := telegram.NewCatalog(create, nil, signals.For(telemetry.CreateQuestion))
-	catalogStore := postgres.NewCatalogStore(db, signals.For(telemetry.PostgresCatalog))
-	tags := signals.WrapCRUD(postgres.NewTagCRUD(db), telemetry.CRUDTag)
+	catalogStore := sqlite.NewCatalogStore(db, signals.For(telemetry.PostgresCatalog))
+	tags := signals.WrapCRUD(sqlite.NewTagCRUD(db), telemetry.CRUDTag)
 	management := catalog.NewManagement(catalogStore, catalogStore, create).WithTagUpdater(tags)
 	catalogAdapter.WithManagement(management, signals.For(telemetry.ManageCatalog))
-	reviewStore := postgres.NewReviewStore(db, signals.For(telemetry.ReviewPostgres))
+	reviewStore := sqlite.NewReviewStore(db, signals.For(telemetry.ReviewPostgres))
 	reservations := draftredis.NewReservations(redisClient, cfg.CACHE.GetTTL(), signals.For(telemetry.ReviewRedis))
 	review := study.NewReview(reviewStore, reservations, time.Now, rand.Intn)
 	dispatch := study.NewDispatch(reviewStore, reservations, telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)), time.Now)
-	practice := study.NewPractice(postgres.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
+	practice := study.NewPractice(sqlite.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
 	telegram.StartBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)))
 
 	// gracefully shutdown
@@ -100,19 +117,24 @@ func waitForShutdown(bot *telebot.Bot, cancel context.CancelFunc, done <-chan st
 	log.Println("Приложение завершено")
 }
 
-func ConnectDB(ctx context.Context, cfg *config.PG) *sql.DB {
-	db, err := postgres.Connect(ctx, cfg)
-	if err != nil {
-		log.Fatal(err)
+func ConnectDB(ctx context.Context, cfg *config.Config) *sql.DB {
+	if cfg.PSQL != nil && !databaseFileExists(cfg.SQLite.Path) {
+		log.Fatalf("SQLite недоступна для конфигурации с PostgreSQL. Сначала перенесите данные в %q", cfg.SQLite.Path)
 	}
 
-	if err := migrations.Up(ctx, db); err != nil {
-		log.Fatalf("Не удалось применить миграции PostgreSQL: %v", err)
+	db, err := sqlite.Open(ctx, cfg.SQLite.Path)
+	if err != nil {
+		log.Fatalf("Не удалось открыть SQLite: %v", err)
 	}
 
 	log.Println("Migrations applied successfully")
 
 	return db
+}
+
+func databaseFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 func ConnectBot(token string) *telebot.Bot {

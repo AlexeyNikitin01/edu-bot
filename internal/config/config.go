@@ -12,9 +12,24 @@ var Cfg *Config = nil
 
 type Config struct {
 	PSQL      *PG       `yaml:"psql"`
+	SQLite    SQLite    `yaml:"sqlite"`
 	CACHE     *Redis    `yaml:"cache"`
 	Token     string    `yaml:"token"`
 	Telemetry Telemetry `yaml:"telemetry"`
+}
+
+type SQLite struct {
+	Path string `yaml:"path"`
+}
+
+func SQLitePath(configured string) string {
+	if path := os.Getenv("SQLITE_PATH"); path != "" {
+		return path
+	}
+	if configured != "" {
+		return configured
+	}
+	return "data/edu.sqlite3"
 }
 
 type Telemetry struct {
@@ -83,16 +98,19 @@ func NewCfg() (*Config, error) {
 		return nil, errors.Wrap(err, "unmarshal")
 	}
 
-	if config.PSQL == nil || config.CACHE == nil {
-		return nil, errors.New("в конфигурации требуются разделы psql и cache")
+	if config.CACHE == nil {
+		return nil, errors.New("в конфигурации требуется раздел cache")
 	}
 
-	if value, ok := os.LookupEnv("POSTGRES_HOST"); ok {
-		config.PSQL.Host = value
-	}
+	config.SQLite.Path = SQLitePath(config.SQLite.Path)
 
-	if value, ok := os.LookupEnv("POSTGRES_PORT"); ok {
-		config.PSQL.Port = value
+	if config.PSQL != nil {
+		if value, ok := os.LookupEnv("POSTGRES_HOST"); ok {
+			config.PSQL.Host = value
+		}
+		if value, ok := os.LookupEnv("POSTGRES_PORT"); ok {
+			config.PSQL.Port = value
+		}
 	}
 
 	if value, ok := os.LookupEnv("REDIS_ADDR"); ok {

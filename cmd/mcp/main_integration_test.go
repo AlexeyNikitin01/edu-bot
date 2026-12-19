@@ -19,23 +19,17 @@ import (
 	"testing"
 	"time"
 
-	"bot/migrations"
+	"bot/internal/adapters/sqlite"
 
-	"github.com/lib/pq"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 )
 
 func TestMCPStdioIntegration(t *testing.T) {
-	dsn := os.Getenv("TG_BOT_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("укажите TG_BOT_TEST_POSTGRES_DSN для отдельной тестовой базы")
-	}
-
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 
-	dsn, db := prepareStdioMCPDatabase(t, ctx, dsn)
+	databasePath, db := prepareStdioMCPDatabase(t, ctx)
 	dir := t.TempDir()
 
 	binary := filepath.Join(dir, "edu-mcp")
@@ -81,7 +75,7 @@ func TestMCPStdioIntegration(t *testing.T) {
 		cmd := exec.CommandContext(ctx, binary)
 
 		cmd.Env = append(os.Environ(),
-			"MCP_POSTGRES_DSN="+dsn, "MCP_CREDENTIALS_FILE="+credentialPath, "MCP_ACCESS_TOKEN="+token,
+			"SQLITE_PATH="+databasePath, "MCP_CREDENTIALS_FILE="+credentialPath, "MCP_ACCESS_TOKEN="+token,
 			"TELEMETRY_METRICS_ADDR="+metrics, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=",
 		)
 
@@ -195,7 +189,7 @@ func TestMCPStdioIntegration(t *testing.T) {
 			call(t, "questions_delete", map[string]string{"id": learner.foreignID}, "not_found", nil)
 			assertStdioMCPMetrics(t, ctx, metrics)
 
-			if _, err := db.ExecContext(ctx, "UPDATE users SET block=true WHERE tg_user_id=$1", learner.id); err != nil {
+			if _, err := db.ExecContext(ctx, "UPDATE users SET block=true WHERE tg_user_id=?1", learner.id); err != nil {
 				t.Fatal(err)
 			}
 
@@ -321,48 +315,15 @@ func runStdioMCPCardCycle(t *testing.T, call func(*testing.T, string, any, strin
 	}
 }
 
-func prepareStdioMCPDatabase(t *testing.T, ctx context.Context, dsn string) (string, *sql.DB) {
+func prepareStdioMCPDatabase(t *testing.T, ctx context.Context) (string, *sql.DB) {
 	t.Helper()
 
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		var err error
-
-		dsn, err = pq.ParseURL(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	admin, err := sql.Open("postgres", dsn)
+	path := filepath.Join(t.TempDir(), "edu.sqlite3")
+	db, err := sqlite.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	t.Cleanup(func() { _ = admin.Close() })
-
-	schema := fmt.Sprintf("tg_bot_mcp_stdio_%d", time.Now().UnixNano())
-	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-
-	dsn += " search_path=" + schema
-
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	t.Cleanup(func() { _ = db.Close() })
-
-	if err := migrations.Up(ctx, db); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO users (tg_user_id, chat_id) VALUES (21,21),(22,22);
@@ -374,7 +335,7 @@ func prepareStdioMCPDatabase(t *testing.T, ctx context.Context, dsn string) (str
 		t.Fatal(err)
 	}
 
-	return dsn, db
+	return path, db
 }
 
 func availableMCPMetricsAddr(t *testing.T) string {

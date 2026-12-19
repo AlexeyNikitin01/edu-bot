@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -16,15 +17,14 @@ import (
 
 var (
 	ErrMCPAccessToken = errors.New("доступ к MCP не подтверждён")
-	errMCPDSN         = errors.New("укажите MCP_POSTGRES_DSN для подключения к PostgreSQL")
 	errMCPFile        = errors.New("не удалось открыть файл MCP_CREDENTIALS_FILE")
 	errMCPCredentials = errors.New("недопустимый формат файла учётных данных MCP")
 )
 
 type MCP struct {
-	PostgresDSN string
-	TokenDigest [sha256.Size]byte
-	Credentials []MCPCredential
+	DatabasePath string
+	TokenDigest  [sha256.Size]byte
+	Credentials  []MCPCredential
 }
 
 type MCPCredential struct {
@@ -32,15 +32,23 @@ type MCPCredential struct {
 	TokenDigest [sha256.Size]byte
 }
 
+func MCPPublicURL() (*url.URL, error) {
+	raw := strings.TrimSpace(os.Getenv("MCP_PUBLIC_URL"))
+	if raw == "" {
+		return nil, nil
+	}
+	value, err := url.Parse(raw)
+	if err != nil || value.Scheme != "https" || value.Hostname() == "" || value.Path != "/mcp" ||
+		value.RawPath != "" || value.User != nil || value.RawQuery != "" || value.ForceQuery || value.Fragment != "" {
+		return nil, errors.New("MCP_PUBLIC_URL должен быть HTTPS-адресом с путём /mcp")
+	}
+	return value, nil
+}
+
 func LoadMCP() (MCP, error) {
 	token := os.Getenv("MCP_ACCESS_TOKEN")
 	if _, ok := parseDigest(token); !ok {
 		return MCP{}, ErrMCPAccessToken
-	}
-
-	dsn := os.Getenv("MCP_POSTGRES_DSN")
-	if strings.TrimSpace(dsn) == "" {
-		return MCP{}, errMCPDSN
 	}
 
 	file, err := os.Open(os.Getenv("MCP_CREDENTIALS_FILE"))
@@ -55,7 +63,7 @@ func LoadMCP() (MCP, error) {
 		return MCP{}, err
 	}
 
-	return MCP{PostgresDSN: dsn, TokenDigest: sha256.Sum256([]byte(token)), Credentials: credentials}, nil
+	return MCP{DatabasePath: SQLitePath(""), TokenDigest: sha256.Sum256([]byte(token)), Credentials: credentials}, nil
 }
 
 func readMCPCredentials(reader io.Reader) ([]MCPCredential, error) {

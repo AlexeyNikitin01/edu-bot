@@ -41,13 +41,9 @@ tasks:
       - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations
 
   test:mcp:integration:
-    desc: Выполнить проверки MCP с отдельной тестовой базой PostgreSQL
-    preconditions:
-      - sh: test -n "$TG_BOT_TEST_POSTGRES_DSN"
-        msg: Укажите адрес отдельной тестовой базы в TG_BOT_TEST_POSTGRES_DSN
+    desc: Выполнить проверки MCP с временной SQLite
     cmds:
-      - go test -count=1 -v -run '^TestMCP' ./cmd/mcp
-      - go test -count=1 -v -run '^TestMCP' ./internal/... ./migrations
+      - go test -count=1 -v -run '^TestMCP' ./cmd/mcp ./internal/...
 
   lint:
     desc: Проверить Go-код, зависимости между слоями, пробелы и YAML

@@ -1,16 +1,4 @@
 services:
-  db:
-    image: postgres:15
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: edu
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: pass
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    ports:
-      - "1212:5432"
-
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -25,16 +13,15 @@ services:
   edu-bot:
     build: .
     depends_on:
-      - db
       - redis
     ports:
       - "127.0.0.1:28080:8080"
     volumes:
       - ${BOT_CONFIG_FILE:-./etc/config.yml}:/app/etc/config.yml:ro
+      - sqlite-data:/app/data
     environment:
       CONFIG_PATH: /app/etc/config.yml
-      POSTGRES_HOST: db
-      POSTGRES_PORT: "5432"
+      SQLITE_PATH: /app/data/edu.sqlite3
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: redispass123
       TELEMETRY_METRICS_ADDR: ":8080"
@@ -47,12 +34,13 @@ services:
       context: .
       target: mcp
     depends_on:
-      - db
+      - edu-bot
     stdin_open: true
     volumes:
       - ./etc/mcp_credentials.yml:/run/edu-mcp/credentials.yml:ro
+      - sqlite-data:/app/data
     environment:
-      MCP_POSTGRES_DSN: ${MCP_POSTGRES_DSN:-}
+      SQLITE_PATH: /app/data/edu.sqlite3
       MCP_CREDENTIALS_FILE: /run/edu-mcp/credentials.yml
       MCP_ACCESS_TOKEN: ${MCP_ACCESS_TOKEN:-}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://jaeger:4318/v1/traces"
@@ -81,5 +69,5 @@ services:
       - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
 
 volumes:
-  pgdata:
+  sqlite-data:
   redisdata:

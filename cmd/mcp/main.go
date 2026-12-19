@@ -10,12 +10,11 @@ import (
 	"time"
 
 	"bot/internal/adapters/mcp"
-	"bot/internal/adapters/postgres"
+	"bot/internal/adapters/sqlite"
 	"bot/internal/adapters/telemetry"
 	"bot/internal/application/catalog"
 	"bot/internal/config"
 	"bot/internal/domain/question"
-	"bot/migrations"
 )
 
 func main() {
@@ -44,9 +43,13 @@ func run(ctx context.Context) error {
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	db, err := postgres.ConnectDSN(startup, cfg.PostgresDSN)
+	if _, err := os.Stat(cfg.DatabasePath); err != nil {
+		return errors.New("база SQLite бота недоступна. Укажите её путь через SQLITE_PATH")
+	}
+
+	db, err := sqlite.Open(startup, cfg.DatabasePath)
 	if err != nil {
-		return errors.New("не удалось подключить MCP к PostgreSQL")
+		return errors.New("не удалось открыть базу SQLite для MCP")
 	}
 
 	defer db.Close()
@@ -67,23 +70,19 @@ func run(ctx context.Context) error {
 		}
 	}()
 
-	session, err := mcp.OpenSession(startup, id, catalog.NewMCPAccess(postgres.NewLearners(db, signals.For(telemetry.PostgresLearner))))
+	session, err := mcp.OpenSession(startup, id, catalog.NewMCPAccess(sqlite.NewLearners(db, signals.For(telemetry.PostgresLearner))))
 	if errors.Is(err, catalog.ErrMCPUnauthorized) {
 		return err
 	}
 
 	if err != nil {
-		return errors.New("не удалось проверить учётную запись в PostgreSQL")
-	}
-
-	if err := migrations.CheckMCPSchema(startup, db); err != nil {
-		return errors.New("не удалось проверить схему MCP в PostgreSQL. Примените миграции проекта и проверьте доступ")
+		return errors.New("не удалось проверить учётную запись в SQLite")
 	}
 
 	cancel()
 
 	server := mcp.NewServer(session).WithTelemetry(signals.Recorder)
-	cards := signals.WrapCRUD(postgres.NewQuestionCRUD(db), telemetry.CRUDQuestion)
+	cards := signals.WrapCRUD(sqlite.NewQuestionCRUD(db), telemetry.CRUDQuestion)
 	questions := catalog.NewMCPCardService(cards, question.Card)
 
 	if err := mcp.RegisterQuestionTools(server, questions); err != nil {
