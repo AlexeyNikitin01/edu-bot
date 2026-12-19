@@ -92,4 +92,18 @@
 
 ## Развёртывание из GitHub Actions
 
-Workflow `prod` стартует при push в `main`. Он подключается к серверу по SSH, переходит в `tg-bot/`, обновляет рабочую копию из remote `edu` и пересобирает стек Compose с остановкой контейнеров. Для сервера заранее нужны подготовленная рабочая копия, конфигурация бота и доступ к Docker. Workflow ожидает GitHub Secrets `SSH_HOST`, `SSH_USERNAME`, `SSH_PRIVATE_KEY` и необязательный `SSH_PORT`. Проверки разработки запускаются локально через Taskfile. [Workflow](../.github/workflows/deploy.yml)
+При пуше в `main` workflow `prod` выполняет тесты, собирает Linux-бинарник `edu` из `./cmd`, передаёт его на сервер по SSH и перезапускает пользовательский сервис `timeclick-education-bot.service`. Бинарник доступен в артефакте `edu-linux`, вывод тестов — в `go-test-log`. [Workflow](../.github/workflows/deploy.yml)
+
+На сервере один раз подготовьте учётную запись для деплоя.
+
+1. Создайте доступный для записи каталог `~/tg-bot` и разместите конфигурацию в `~/tg-bot/etc/config.yml`. В ней укажите действительные адреса PostgreSQL и Redis, доступные серверу. [Пример конфигурации](../etc/config_example.yml)
+2. Включите запуск пользовательского systemd при выходе из SSH командой `sudo loginctl enable-linger USER`, где `USER` — значение `SSH_USERNAME`.
+3. Если на сервере уже работает экземпляр бота с тем же токеном, остановите его перед первым запуском нового сервиса.
+
+Задайте секреты `SSH_HOST`, `SSH_USERNAME` и `SSH_PRIVATE_KEY`. Для зашифрованного ключа задайте `SSH_KEY_PASSPHRASE`. По умолчанию используется порт 22 и архитектура Linux AMD64. Для другого порта задайте `SSH_PORT`, для Linux ARM64 — переменную репозитория `BOT_GOARCH=arm64`. Для проверки ключа сервера можно задать `SSH_HOST_FINGERPRINT`.
+
+Actions показывает этап и код ошибки деплоя. Журнал процесса доступен на сервере под пользователем деплоя.
+
+```bash
+journalctl --user -u timeclick-education-bot.service -n 50
+```

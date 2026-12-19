@@ -29,11 +29,40 @@ jobs:
           name: go-test-log
           path: go-test.log
 
+      - name: Build Linux bot binary
+        env:
+          GOOS: linux
+          GOARCH: ${{ vars.BOT_GOARCH || 'amd64' }}
+          CGO_ENABLED: '0'
+        shell: bash
+        run: |
+          case "$GOARCH" in
+            amd64|arm64) ;;
+            *) echo "::error::Set BOT_GOARCH to amd64 or arm64."; exit 1 ;;
+          esac
+          go build -trimpath -o dist/edu ./cmd
+
+      - name: Save bot binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: edu-linux
+          path: dist/edu
+          if-no-files-found: error
+
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    concurrency:
+      group: prod-bot-deploy
+      cancel-in-progress: false
 
     steps:
+      - name: Download bot binary
+        uses: actions/download-artifact@v8
+        with:
+          name: edu-linux
+          path: dist
+
       - name: Validate deployment SSH key
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
@@ -55,41 +84,93 @@ jobs:
             exit 1
           fi
 
-      - name: Deploy over SSH
-        id: ssh_deploy
-        uses: appleboy/ssh-action@master
+      - name: Upload bot binary over SSH
+        uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
           port: ${{ secrets.SSH_PORT || 22 }}
+          source: dist/edu
+          target: tg-bot/.incoming/${{ github.run_id }}-${{ github.run_attempt }}
+          strip_components: 1
+
+      - name: Install and restart bot over SSH
+        id: ssh_deploy
+        uses: appleboy/ssh-action@v1
+        env:
+          BOT_GOARCH: ${{ vars.BOT_GOARCH || 'amd64' }}
+          DEPLOY_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
+          fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          envs: BOT_GOARCH,DEPLOY_RUN
           script: |
-            set -e
-            phase='Open project directory'
+            set -eu
+            phase='Validate server prerequisites'
+            trap 'status=$?; if [ "$status" -ne 0 ]; then printf "Deployment failed during %s (exit %s).\n" "$phase" "$status" >&2; fi; exit "$status"' EXIT
 
-            log_deploy_failure() {
-              status=$?
-              if [ "$status" -ne 0 ]; then
-                printf 'Deployment failed during "%s" (exit %s).\n' "$phase" "$status" >&2
-              fi
-              exit "$status"
-            }
+            app_dir="$HOME/tg-bot"
+            incoming="$app_dir/.incoming/$DEPLOY_RUN"
+            service='timeclick-education-bot.service'
+            export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-            run_deploy_step() {
-              phase=$1
-              shift
-              printf '\n==> %s\n' "$phase"
-              "$@"
-            }
+            case "$BOT_GOARCH:$(uname -m)" in
+              amd64:x86_64|arm64:aarch64|arm64:arm64) ;;
+              *) printf 'The uploaded Linux binary targets %s but the server reports %s.\n' "$BOT_GOARCH" "$(uname -m)" >&2; exit 1 ;;
+            esac
 
-            trap log_deploy_failure EXIT
-            run_deploy_step 'Open project directory' cd tg-bot/
-            run_deploy_step 'Update main from Git' sudo git pull edu main
-            run_deploy_step 'Stop containers' sudo docker compose down
-            run_deploy_step 'Build images' sudo docker compose build --no-cache
-            run_deploy_step 'Start containers' sudo docker compose up -d
+            if [ ! -r "$app_dir/etc/config.yml" ]; then
+              printf 'The bot configuration is missing or unreadable at %s.\n' "$app_dir/etc/config.yml" >&2
+              exit 1
+            fi
+            if ! systemctl --user show-environment >/dev/null; then
+              printf 'The systemd user manager is unavailable. Enable lingering for the SSH login with loginctl.\n' >&2
+              exit 1
+            fi
+
+            phase='Install bot and systemd service'
+            printf '==> %s\n' "$phase"
+            unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+            mkdir -p "$unit_dir"
+            cat > "$unit_dir/$service" <<'UNIT'
+            [Unit]
+            Description=TimeClickEducationBot
+
+            [Service]
+            Type=exec
+            WorkingDirectory=%h/tg-bot
+            ExecStart=%h/tg-bot/edu
+            Restart=on-failure
+            RestartSec=5s
+
+            [Install]
+            WantedBy=default.target
+            UNIT
+            systemctl --user daemon-reload
+            chmod 0755 "$incoming/edu"
+            mv -fT -- "$incoming/edu" "$app_dir/edu"
+            rmdir "$incoming"
+
+            phase='Start and verify the bot process'
+            printf '==> %s\n' "$phase"
+            systemctl --user enable "$service"
+            systemctl --user restart "$service"
+            started_pid=$(systemctl --user show --property=MainPID --value "$service")
+            sleep 3
+            if ! systemctl --user is-active --quiet "$service" ||
+               [ "$started_pid" = 0 ] ||
+               [ "$(systemctl --user show --property=MainPID --value "$service")" != "$started_pid" ]; then
+              printf 'The bot process did not stay running. On the server, inspect journalctl --user -u %s -n 50.\n' "$service" >&2
+              exit 1
+            fi
 
       - name: Report deployment error
         if: failure() && steps.ssh_deploy.outcome == 'failure'
-        run: echo "::error title=Production deployment failed::See the Deploy over SSH step for the SSH client error or the failed deployment stage."
+        run: echo "::error title=Production deployment failed::See the install and restart step for the SSH error or failed server stage."
