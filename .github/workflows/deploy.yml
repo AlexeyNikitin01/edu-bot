@@ -34,16 +34,62 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: ssh
+      - name: Validate deployment SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KEY_PASSPHRASE: ${{ secrets.SSH_KEY_PASSPHRASE }}
+        shell: bash
+        run: |
+          if [[ -z "$SSH_PRIVATE_KEY" ]]; then
+            echo "::error title=Missing SSH private key::The SSH_PRIVATE_KEY secret is empty or unavailable to this workflow."
+            exit 1
+          fi
+
+          umask 077
+          key_file=$(mktemp)
+          trap 'rm -f -- "$key_file"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$key_file"
+
+          if ! ssh-keygen -y -P "$SSH_KEY_PASSPHRASE" -f "$key_file" >/dev/null 2>&1; then
+            echo "::error title=Invalid SSH private key::Set SSH_PRIVATE_KEY to the complete multiline private key. For an encrypted key, also set SSH_KEY_PASSPHRASE."
+            exit 1
+          fi
+
+      - name: Deploy over SSH
+        id: ssh_deploy
         uses: appleboy/ssh-action@master
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.SSH_KEY_PASSPHRASE }}
           port: ${{ secrets.SSH_PORT || 22 }}
           script: |
-            cd tg-bot/
-            sudo git pull edu main
-            sudo docker compose down
-            sudo docker compose build --no-cache
-            sudo docker compose up -d
+            set -e
+            phase='Open project directory'
+
+            log_deploy_failure() {
+              status=$?
+              if [ "$status" -ne 0 ]; then
+                printf 'Deployment failed during "%s" (exit %s).\n' "$phase" "$status" >&2
+              fi
+              exit "$status"
+            }
+
+            run_deploy_step() {
+              phase=$1
+              shift
+              printf '\n==> %s\n' "$phase"
+              "$@"
+            }
+
+            trap log_deploy_failure EXIT
+            run_deploy_step 'Open project directory' cd tg-bot/
+            run_deploy_step 'Update main from Git' sudo git pull edu main
+            run_deploy_step 'Stop containers' sudo docker compose down
+            run_deploy_step 'Build images' sudo docker compose build --no-cache
+            run_deploy_step 'Start containers' sudo docker compose up -d
+
+      - name: Report deployment error
+        if: failure() && steps.ssh_deploy.outcome == 'failure'
+        run: echo "::error title=Production deployment failed::See the Deploy over SSH step for the SSH client error or the failed deployment stage."
