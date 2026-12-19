@@ -1,0 +1,63 @@
+version: '3'
+
+env:
+  GOTOOLCHAIN: go1.27.5+auto
+
+tasks:
+  build:
+    desc: Собрать Telegram-бота
+    cmds:
+      - go build -o bin/edu{{exeExt}} ./cmd
+
+  run:
+    desc: Запустить бот с локальной конфигурацией
+    cmds:
+      - go run ./cmd
+
+  build:mcp:
+    desc: Собрать локальный MCP-сервер
+    cmds:
+      - go build -o bin/edu-mcp{{exeExt}} ./cmd/mcp
+
+  run:mcp:
+    desc: Запустить локальный MCP-сервер через stdio
+    silent: true
+    cmds:
+      - go run ./cmd/mcp
+
+  test:
+    desc: Выполнить тесты без внешних сервисов
+    cmds:
+      - TG_BOT_TEST_POSTGRES_DSN= TG_BOT_TEST_REDIS_ADDR= TG_BOT_TEST_JAEGER_OTLP= TG_BOT_TEST_JAEGER_QUERY= go test ./...
+
+  test:integration:
+    desc: Проверить интеграцию с тестовыми PostgreSQL и Redis
+    preconditions:
+      - sh: test -n "$TG_BOT_TEST_POSTGRES_DSN"
+        msg: Укажите адрес отдельной тестовой базы в TG_BOT_TEST_POSTGRES_DSN
+      - sh: test -n "$TG_BOT_TEST_REDIS_ADDR"
+        msg: Укажите адрес тестового Redis в TG_BOT_TEST_REDIS_ADDR
+    cmds:
+      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations
+
+  test:mcp:integration:
+    desc: Выполнить проверки MCP с отдельной тестовой базой PostgreSQL
+    preconditions:
+      - sh: test -n "$TG_BOT_TEST_POSTGRES_DSN"
+        msg: Укажите адрес отдельной тестовой базы в TG_BOT_TEST_POSTGRES_DSN
+    cmds:
+      - go test -count=1 -v -run '^TestMCP' ./cmd/mcp
+      - go test -count=1 -v -run '^TestMCP' ./internal/... ./migrations
+
+  lint:
+    desc: Проверить Go-код, зависимости между слоями, пробелы и YAML
+    cmds:
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config .golangci.yaml {{.CLI_ARGS}} ./...
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/mikefarah/yq/v4@v4.52.4 -p yaml -o props .golangci.yaml Taskfile.yaml .github/workflows/deploy.yml
+      - git diff --check
+
+  check:
+    desc: Выполнить тесты и статические проверки
+    cmds:
+      - task: test
+      - task: lint

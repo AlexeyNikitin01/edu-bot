@@ -16,7 +16,14 @@ psql:
     - schema_migrations
     - goose_db_version
 
-ttl:
-  day: "1h"
+cache:
+  addr: "localhost:6379"
+  pass: ""
+  ttl:
+    day: "168h"
+
+telemetry:
+  metrics_addr: ""
+  traces_url: ""
 
 token: ""
