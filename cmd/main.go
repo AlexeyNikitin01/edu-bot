@@ -21,8 +21,8 @@ import (
 	"bot/internal/application/enrollment"
 	"bot/internal/application/study"
 	"bot/internal/config"
+	"bot/internal/ports"
 
-	"github.com/redis/go-redis/v9"
 	"gopkg.in/telebot.v4"
 )
 
@@ -30,8 +30,12 @@ func main() {
 	checkStorage := flag.Bool("check-storage", false, "check the SQLite configuration and exit")
 	flag.Parse()
 
+	cfg, err := config.NewCfg()
+	if err != nil {
+		log.Fatalf("Не удалось прочитать конфигурацию: %v", err)
+	}
+
 	if *checkStorage {
-		cfg := config.GetConfig()
 		if !databaseFileExists(cfg.SQLite.Path) {
 			log.Fatalf("Файл SQLite отсутствует или пуст: %q. Подготовьте данные до замены бинарника", cfg.SQLite.Path)
 		}
@@ -47,14 +51,8 @@ func main() {
 
 	ctx := context.Background()
 
-	// инициализация подключений к сторонним модулям
-	cfg := config.GetConfig()
-
 	db := ConnectDB(ctx, cfg)
 	defer db.Close()
-
-	redisClient := ConnectRedis(ctx, cfg.CACHE)
-	defer redisClient.Close()
 
 	bot := ConnectBot(cfg.Token)
 
@@ -74,12 +72,26 @@ func main() {
 		}
 	}()
 
+	var drafts ports.Drafts = sqlite.NewDrafts(db, config.DefaultCacheTTL)
+	var reservations ports.Reservations = sqlite.NewReservations(db, config.DefaultCacheTTL)
+	if cfg.CACHE != nil {
+		redisClient, err := draftredis.Connect(ctx, cfg.CACHE)
+		if err != nil {
+			log.Fatalf("Не удалось подключиться к Redis: %v", err)
+		}
+		defer redisClient.Close()
+
+		ttl := cfg.CACHE.GetTTL()
+		drafts = draftredis.NewCRUDDrafts(signals.WrapCRUD(draftredis.NewDraftRepository(redisClient, ttl), telemetry.CRUDDraft))
+		reservations = draftredis.NewReservations(redisClient, ttl, signals.For(telemetry.ReviewRedis))
+	}
+
 	enroll := enrollment.New(sqlite.NewLearners(db, signals.For(telemetry.PostgresLearner)))
 
 	// инициализация сервисов
 	// запуск транспортного слоя
 	create := catalog.NewCreation(
-		draftredis.NewCRUDDrafts(signals.WrapCRUD(draftredis.NewDraftRepository(redisClient, cfg.CACHE.GetTTL()), telemetry.CRUDDraft)),
+		drafts,
 		sqlite.NewQuestionWriter(db, signals.For(telemetry.PostgresQuestion)),
 		time.Now,
 	)
@@ -89,7 +101,6 @@ func main() {
 	management := catalog.NewManagement(catalogStore, catalogStore, create).WithTagUpdater(tags)
 	catalogAdapter.WithManagement(management, signals.For(telemetry.ManageCatalog))
 	reviewStore := sqlite.NewReviewStore(db, signals.For(telemetry.ReviewPostgres))
-	reservations := draftredis.NewReservations(redisClient, cfg.CACHE.GetTTL(), signals.For(telemetry.ReviewRedis))
 	review := study.NewReview(reviewStore, reservations, time.Now, rand.Intn)
 	dispatch := study.NewDispatch(reviewStore, reservations, telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)), time.Now)
 	practice := study.NewPractice(sqlite.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
@@ -153,13 +164,4 @@ func ConnectBot(token string) *telebot.Bot {
 	}
 
 	return b
-}
-
-func ConnectRedis(ctx context.Context, cfg *config.Redis) *redis.Client {
-	r, err := draftredis.Connect(ctx, cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	return r
 }

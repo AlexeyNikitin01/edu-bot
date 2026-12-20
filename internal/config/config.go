@@ -59,13 +59,15 @@ type RedisTTL struct {
 	Day time.Duration `yaml:"day" json:"day"`
 }
 
-// GetTTL возвращает TTL в днях
+const DefaultCacheTTL = 7 * 24 * time.Hour
+
+// GetTTL возвращает срок хранения состояния.
 func (r *Redis) GetTTL() time.Duration {
 	if r.TTL != nil && r.TTL.Day > 0 {
 		return r.TTL.Day
 	}
 
-	return 7 * 24 * time.Hour // значение по умолчанию: 7 дней
+	return DefaultCacheTTL
 }
 
 type PG struct {
@@ -98,10 +100,6 @@ func NewCfg() (*Config, error) {
 		return nil, errors.Wrap(err, "unmarshal")
 	}
 
-	if config.CACHE == nil {
-		return nil, errors.New("в конфигурации требуется раздел cache")
-	}
-
 	config.SQLite.Path = SQLitePath(config.SQLite.Path)
 
 	if config.PSQL != nil {
@@ -114,11 +112,18 @@ func NewCfg() (*Config, error) {
 	}
 
 	if value, ok := os.LookupEnv("REDIS_ADDR"); ok {
-		config.CACHE.Addr = value
+		if config.CACHE == nil && value != "" {
+			config.CACHE = &Redis{}
+		}
+		if config.CACHE != nil {
+			config.CACHE.Addr = value
+		}
 	}
 
-	if value, ok := os.LookupEnv("REDIS_PASSWORD"); ok {
-		config.CACHE.Password = value
+	if config.CACHE != nil {
+		if value, ok := os.LookupEnv("REDIS_PASSWORD"); ok {
+			config.CACHE.Password = value
+		}
 	}
 
 	if value, ok := os.LookupEnv("TELEMETRY_METRICS_ADDR"); ok {

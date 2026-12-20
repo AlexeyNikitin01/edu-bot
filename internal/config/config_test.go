@@ -55,3 +55,24 @@ func TestNewCfg(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteConfigWithoutCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(path, []byte("sqlite:\n  path: test.sqlite3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_PATH", path)
+	t.Setenv("SQLITE_PATH", "")
+	t.Setenv("REDIS_ADDR", "")
+
+	cfg, err := NewCfg()
+	if err != nil || cfg.CACHE != nil || cfg.SQLite.Path != "test.sqlite3" {
+		t.Fatalf("SQLite-only config: %+v, %v", cfg, err)
+	}
+
+	t.Setenv("REDIS_ADDR", "127.0.0.1:6379")
+	cfg, err = NewCfg()
+	if err != nil || cfg.CACHE == nil || cfg.CACHE.Addr != "127.0.0.1:6379" {
+		t.Fatalf("explicit Redis config: %+v, %v", cfg, err)
+	}
+}

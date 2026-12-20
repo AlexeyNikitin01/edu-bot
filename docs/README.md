@@ -15,7 +15,7 @@ Telegram-бот помогает повторять карточки по рас
 
 ## Быстрый старт
 
-1. Запустите доступный Redis и скопируйте `etc/config_example.yml` в `etc/config.yml`. Впишите токен Telegram-бота и адрес Redis. [Пример конфигурации](../etc/config_example.yml)
+1. Скопируйте `etc/config_example.yml` в `etc/config.yml`. Впишите токен Telegram-бота. [Пример конфигурации](../etc/config_example.yml)
 2. Выполните `go run ./cmd` из корня репозитория. Бот создаст локальный файл `data/edu.sqlite3`. Для существующих карточек сначала [перенесите данные](operations.md#перенос-данных-из-postgresql).
 3. Отправьте `/start` в личном чате с ботом и выберите «➕ Новый вопрос». Укажите тег, вопрос и правильный ответ. [Сценарии в Telegram](project.md#сценарии-в-telegram)
 
