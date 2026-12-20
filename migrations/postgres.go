@@ -47,3 +47,21 @@ func CheckMCPSchema(ctx context.Context, db *sql.DB) error {
 
 	return rows.Close()
 }
+
+func CheckMCPTokenSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT learner_id, token_digest, expires_at FROM mcp_access_tokens LIMIT 0")
+	if err != nil {
+		return err
+	}
+
+	return rows.Close()
+}
+
+func CheckMCPOAuthSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT flow_digest, access_digest, refresh_digest FROM mcp_oauth_grants LIMIT 0")
+	if err != nil {
+		return err
+	}
+
+	return rows.Close()
+}

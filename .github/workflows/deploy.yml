@@ -158,6 +158,25 @@ jobs:
             [Install]
             WantedBy=default.target
             UNIT
+            cat > "$unit_dir/timeclick-education-reminders.service" <<'UNIT'
+            [Unit]
+            Description=TimeClickEducationBot study reminders
+
+            [Service]
+            Type=oneshot
+            WorkingDirectory=%h/tg-bot
+            ExecStart=%h/tg-bot/edu -study-reminders
+            UNIT
+            cat > "$unit_dir/timeclick-education-reminders.timer" <<'UNIT'
+            [Unit]
+            Description=Daily TimeClickEducationBot study reminders
+
+            [Timer]
+            OnCalendar=*-*-* 18:00:00 UTC
+
+            [Install]
+            WantedBy=timers.target
+            UNIT
             systemctl --user daemon-reload
             mv -fT -- "$incoming/edu" "$app_dir/edu"
             rmdir "$incoming"
@@ -174,6 +193,9 @@ jobs:
               printf 'The bot process did not stay running. On the server, inspect journalctl --user -u %s -n 50.\n' "$service" >&2
               exit 1
             fi
+
+            phase='Schedule study reminders'
+            systemctl --user enable --now timeclick-education-reminders.timer
 
       - name: Report deployment error
         if: failure() && steps.ssh_deploy.outcome == 'failure'

@@ -62,6 +62,21 @@ func TestCardProgressSurvivesReopeningSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := db.ExecContext(ctx, "UPDATE study_reminders SET next_on=date('now') WHERE learner_id=?1", owner); err != nil {
+		t.Fatal(err)
+	}
+	queue := sqlite.NewStudyReminders(db)
+	claim, ok, err := queue.Claim(ctx)
+	if err != nil || !ok || claim.LearnerID != owner || claim.LeaseUntil.IsZero() {
+		t.Fatalf("reminder claim: %+v, %t, %v", claim, ok, err)
+	}
+	if err := queue.Complete(ctx, claim, ports.ReminderSent); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := queue.Claim(ctx); err != nil || ok {
+		t.Fatalf("reminder remained due: %t, %v", ok, err)
+	}
+
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}

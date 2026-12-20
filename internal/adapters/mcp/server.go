@@ -19,9 +19,10 @@ const callTimeout = 15 * time.Second
 
 type Server struct {
 	sdk      *protocol.Server
-	session  Session
+	scope    func(context.Context) (ports.CRUDScope, error)
 	limiter  *rate.Limiter
 	recorder *telemetry.Recorder
+	oauth    *OAuth
 }
 
 func (s *Server) WithTelemetry(recorder *telemetry.Recorder) *Server {
@@ -32,7 +33,7 @@ func (s *Server) WithTelemetry(recorder *telemetry.Recorder) *Server {
 func NewServer(session Session) *Server {
 	return &Server{
 		sdk:     protocol.NewServer(&protocol.Implementation{Name: "edu-mcp", Version: "0.1.0"}, nil),
-		session: session,
+		scope:   session.scope,
 		limiter: rate.NewLimiter(20, 20),
 	}
 }
@@ -60,8 +61,16 @@ func RegisterCardTool[T any](s *Server, op CardOperation, name, description stri
 		observe = s.recorder.ForMCP(name)
 	}
 
+	var meta protocol.Meta
+	if s.oauth != nil {
+		meta = protocol.Meta{"securitySchemes": []map[string]any{
+			{"type": "oauth2", "scopes": []string{ports.MCPOAuthScope}},
+		}}
+	}
+
 	s.sdk.AddTool(&protocol.Tool{
 		Name: name, Description: description, InputSchema: input, OutputSchema: output,
+		Meta: meta,
 		Annotations: &protocol.ToolAnnotations{
 			ReadOnlyHint: op.readOnly(), DestructiveHint: new(write && op != CreateCard && op != CreateTag), OpenWorldHint: new(false),
 		},
@@ -72,11 +81,11 @@ func RegisterCardTool[T any](s *Server, op CardOperation, name, description stri
 		var result any
 
 		err := observe(ctx, func(ctx context.Context) error {
-			if !s.limiter.Allow() {
+			if s.limiter != nil && !s.limiter.Allow() {
 				return errRateLimited
 			}
 
-			scope, err := s.session.scope(ctx)
+			scope, err := s.scope(ctx)
 			if err != nil {
 				return err
 			}

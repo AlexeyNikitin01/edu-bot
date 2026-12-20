@@ -123,3 +123,26 @@ func TestMCPAccessIsolation(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPSharedQuestionDoesNotChangeOtherLearners(t *testing.T) {
+	ctx, _, conn, _, exec := openCommitted(t)
+	seedCRUD(exec)
+	exec("INSERT INTO users_questions(question_id,user_id) VALUES (1,22)")
+	cards := catalog.NewMCPCardService(postgres.NewQuestionCRUD(conn), question.Card)
+	own, other := ports.CRUDScope{LearnerID: 21}, ports.CRUDScope{LearnerID: 22}
+
+	_, err := cards.Update(ctx, own, question.State{ID: 1, Text: "подмена"}, ports.QuestionText)
+	if !errors.Is(err, ports.ErrCRUDConflict) {
+		t.Fatalf("shared update: %v", err)
+	}
+	if err := cards.Delete(ctx, own, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cards.Get(ctx, own, ports.QuestionCriteria{ID: 1}); !errors.Is(err, ports.ErrCRUDNotFound) {
+		t.Fatalf("deleted local link: %v", err)
+	}
+	saved, err := cards.Get(ctx, other, ports.QuestionCriteria{ID: 1})
+	if err != nil || saved.Text != "исходный" {
+		t.Fatalf("other learner's question changed: %+v, %v", saved, err)
+	}
+}

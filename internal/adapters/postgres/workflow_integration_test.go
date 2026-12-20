@@ -308,15 +308,24 @@ func TestLearningWorkflow(t *testing.T) {
 		t.Fatalf("оценка %d, ошибка %v", correctly, err)
 	}
 
-	message(menu.BTN_NEXT_TASK)
-	requireText("Теги задач")
-	if !api.hasAlternatingTitles("browse", 2) || api.callback("Алгоритмы") == "" || api.callback("Практика") == "" {
-		t.Fatal("цвета тегов задач не чередуются")
-	}
+	message(menu.BTN_SEARCH)
+	press("Теги задач")
 	press("Практика")
 	requireText("Найдено: 2")
-	press("ЗАДАЧА: две")
+
+	message(menu.BTN_NEXT_TASK)
+	requireText("Теги задач")
+	if !api.hasAlternatingTitles(telegram.PracticeTopic, 2) || api.callback("Алгоритмы") == "" || api.callback("Практика") == "" {
+		t.Fatal("цвета тегов задач не чередуются")
+	}
+	press("🔎")
+	message("практика")
+	requireText("Найдено: 1")
+	press("Практика")
 	requireText("ЗАДАЧА")
+	if text := api.lastText(); !strings.Contains(text, "ЗАДАЧА: одна") && !strings.Contains(text, "ЗАДАЧА: две") {
+		t.Fatalf("выбрана задача из другого тега: %q", text)
+	}
 	if !api.hasRatingStyles() {
 		t.Fatal("в карточке практики не переданы цвета кнопок оценки")
 	}

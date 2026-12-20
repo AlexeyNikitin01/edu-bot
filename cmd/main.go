@@ -27,6 +27,7 @@ import (
 )
 
 func main() {
+	reminders := flag.Bool("study-reminders", false, "send due study reminders and exit")
 	checkStorage := flag.Bool("check-storage", false, "check the SQLite configuration and exit")
 	flag.Parse()
 
@@ -47,9 +48,22 @@ func main() {
 		return
 	}
 
+	if *reminders {
+		if err := runStudyReminders(cfg); err != nil {
+			log.Fatal(err)
+		}
+
+		return
+	}
+
 	log.Println("Starting bot...")
 
 	ctx := context.Background()
+
+	mcpEndpoint, err := config.MCPPublicURL()
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	db := ConnectDB(ctx, cfg)
 	defer db.Close()
@@ -104,7 +118,14 @@ func main() {
 	review := study.NewReview(reviewStore, reservations, time.Now, rand.Intn)
 	dispatch := study.NewDispatch(reviewStore, reservations, telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)), time.Now)
 	practice := study.NewPractice(sqlite.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
-	telegram.StartBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)))
+	telegram.ConfigureBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)), telegram.MCPOAuthLogin(sqlite.NewMCPOAuth(db)))
+	telegram.ConfigureReminders(bot, sqlite.NewStudyReminders(db))
+
+	if mcpEndpoint != nil {
+		telegram.ConfigureMCPAccess(bot, mcpEndpoint.String(), catalog.NewMCPTokens(sqlite.NewMCPTokens(db)))
+	}
+
+	telegram.StartBot(bot)
 
 	// gracefully shutdown
 	workerContext, cancel := context.WithCancel(ctx)

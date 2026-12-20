@@ -11,12 +11,12 @@ import (
 	"gopkg.in/telebot.v4"
 )
 
-func routers(b *telebot.Bot, catalog Catalog, review Review, practice Tasks) {
-	setupCommandHandlers(b, catalog)
+func routers(b *telebot.Bot, catalog Catalog, review Review, practice Tasks, start ...telebot.MiddlewareFunc) {
+	setupCommandHandlers(b, catalog, start...)
 	questionHandlerCRUD(b, catalog, review, practice)
 	tagHandlersCRUD(b, catalog)
 	setupEditHandlers(b, catalog)
-	setupTaskHandlers(b, practice)
+	setupTaskHandlers(b, catalog, practice)
 	b.Handle(telebot.OnPollAnswer, review.Poll)
 	b.Handle("/search", catalog.searchCommand)
 	b.Handle(&telebot.InlineButton{Unique: browseStart}, catalog.browseFromButton)
@@ -24,11 +24,11 @@ func routers(b *telebot.Bot, catalog Catalog, review Review, practice Tasks) {
 	b.Handle(&telebot.InlineButton{Unique: browseQuestionAction}, catalog.changeBrowseQuestion)
 }
 
-func setupCommandHandlers(b *telebot.Bot, catalog Catalog) {
+func setupCommandHandlers(b *telebot.Bot, catalog Catalog, start ...telebot.MiddlewareFunc) {
 	b.Handle(question.CMD_START, func(ctx telebot.Context) error {
 		catalog.stopBrowseInput(ctx)
 		return ctx.Send(question.MSG_GRETING, telebot.ModeHTML, menu.BtnsMenu())
-	})
+	}, start...)
 }
 
 func questionHandlerCRUD(b *telebot.Bot, catalog Catalog, review Review, practice Tasks) {
@@ -95,9 +95,17 @@ func setupEditHandlers(b *telebot.Bot, catalog Catalog) {
 	b.Handle(&telebot.InlineButton{Unique: question.INLINE_COLLAPSE_VALUE}, catalog.CurrentValue(false))
 }
 
-func setupTaskHandlers(b *telebot.Bot, practice Tasks) {
+func setupTaskHandlers(b *telebot.Bot, catalog Catalog, practice Tasks) {
 	b.Handle(&telebot.InlineButton{Unique: question.INLINE_BTN_TASK_BY_TAG}, practice.Next(false))
-	b.Handle(&telebot.InlineButton{Unique: PracticeTopic}, practice.Next(true))
+	nextByTag := practice.Next(true)
+	b.Handle(&telebot.InlineButton{Unique: PracticeTopic}, func(c telebot.Context) error {
+		catalog.stopBrowseInput(c)
+		if err := c.Respond(); err != nil {
+			return err
+		}
+
+		return nextByTag(c)
+	})
 	b.Handle(&telebot.InlineButton{Unique: practiceCard}, practice.Open)
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_REMEMBER_HIGH_TASK}, practice.Rate(true))
 	b.Handle(&telebot.InlineButton{Unique: task.INLINE_FORGOT_HIGH_TASK}, practice.Rate(false))
@@ -136,9 +144,9 @@ func processBtnsMenu(catalog Catalog, review Review) func(telebot.Context) error
 			catalog.stopBrowseInput(ctxBot)
 			return catalog.TagList(ctxBot)
 		case menu.BTN_SEARCH:
-			return catalog.startBrowse(ctxBot, ports.BrowseTags)
+			return catalog.startBrowse(ctxBot, browseState{filter: ports.BrowseFilter{Kind: ports.BrowseTags}})
 		case menu.BTN_NEXT_TASK, "🧐Получить задачу":
-			return catalog.startBrowse(ctxBot, ports.BrowseTaskTags)
+			return catalog.startBrowse(ctxBot, browseState{filter: ports.BrowseFilter{Kind: ports.BrowseTaskTags}, practice: true})
 		case menu.BTN_NEXT_QUESTION, "🔁 Повторить", "🌀 Дальше":
 			catalog.stopBrowseInput(ctxBot)
 			return review.Next(ctxBot)

@@ -30,10 +30,11 @@ const (
 var searchCharacter = regexp.MustCompile(`[\pL\pN]`)
 
 type browseState struct {
-	filter  ports.BrowseFilter
-	token   uint64
-	touched time.Time
-	waiting bool
+	filter   ports.BrowseFilter
+	token    uint64
+	touched  time.Time
+	waiting  bool
+	practice bool
 }
 
 type browseSessions struct {
@@ -42,7 +43,7 @@ type browseSessions struct {
 	states map[learner.ID]browseState
 }
 
-func (s *browseSessions) start(id learner.ID, filter ports.BrowseFilter) browseState {
+func (s *browseSessions) start(id learner.ID, state browseState) browseState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -53,7 +54,7 @@ func (s *browseSessions) start(id learner.ID, filter ports.BrowseFilter) browseS
 		}
 	}
 	s.next++
-	state := browseState{token: s.next, touched: now, filter: filter}
+	state.token, state.touched = s.next, now
 	s.states[id] = state
 	return state
 }
@@ -72,21 +73,20 @@ func (s *browseSessions) update(id learner.ID, token uint64, change func(*browse
 	return state, true
 }
 
-func (a Catalog) startBrowse(c telebot.Context, kind ports.BrowseKind) error {
-	state := a.browse.start(learner.ID(c.Sender().ID), ports.BrowseFilter{Kind: kind})
+func (a Catalog) startBrowse(c telebot.Context, state browseState) error {
+	state = a.browse.start(learner.ID(c.Sender().ID), state)
 	return a.renderBrowse(c, state, 0)
 }
 
 func (a Catalog) searchCommand(c telebot.Context) error {
 	query := strings.TrimSpace(c.Message().Payload)
 	if query == "" {
-		return a.startBrowse(c, ports.BrowseTags)
+		return a.startBrowse(c, browseState{filter: ports.BrowseFilter{Kind: ports.BrowseTags}})
 	}
 	if !validSearch(query) {
 		return c.Send("Введите запрос до 100 символов, содержащий буквы или цифры.")
 	}
-	state := a.browse.start(learner.ID(c.Sender().ID), ports.BrowseFilter{Kind: ports.BrowseQuestions, Query: query})
-	return a.renderBrowse(c, state, 0)
+	return a.startBrowse(c, browseState{filter: ports.BrowseFilter{Kind: ports.BrowseQuestions, Query: query}})
 }
 
 func (a Catalog) stopBrowseInput(c telebot.Context) {
@@ -101,7 +101,7 @@ func (a Catalog) browseFromButton(c telebot.Context) error {
 	if err != nil || kind < 0 || kind > int(ports.BrowseTaskTags) {
 		return c.Respond()
 	}
-	return a.startBrowse(c, ports.BrowseKind(kind))
+	return a.startBrowse(c, browseState{filter: ports.BrowseFilter{Kind: ports.BrowseKind(kind)}})
 }
 
 func (a Catalog) handleBrowse(c telebot.Context) error {
@@ -294,7 +294,12 @@ func (a Catalog) showBrowse(ctx context.Context, c telebot.Context, id learner.I
 		key := strconv.FormatInt(item.ID, 10)
 		switch filter.Kind {
 		case ports.BrowseTags, ports.BrowseTaskTags:
-			rows = append(rows, m.Row(listTitleButton(item.Title, browseAction, wire("t="+key), position)))
+			action, data := browseAction, wire("t="+key)
+			if filter.Kind == ports.BrowseTaskTags && state.practice {
+				action, data = PracticeTopic, key
+			}
+
+			rows = append(rows, m.Row(listTitleButton(item.Title, action, data, position)))
 		case ports.BrowseQuestions:
 			action := fmt.Sprintf("%d:%d:%s:", state.token, page.Index, key)
 			titles = append(titles, item.Title)

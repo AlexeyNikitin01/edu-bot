@@ -15,7 +15,8 @@ func NewQuestionCRUD(db transactions) questionCRUD {
 	store := sqlCRUD[question.State, ports.QuestionCriteria, ports.QuestionOpts]{
 		db: db, table: "questions",
 		selectSQL: `SELECT e.id,e.tag_id,e.question,e.is_task FROM questions e
-			JOIN tags t ON t.id=e.tag_id WHERE e.deleted_at IS NULL AND t.deleted_at IS NULL
+			WHERE e.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM tags t WHERE t.id=e.tag_id AND t.deleted_at IS NULL)
 			AND (?2=0 OR e.id=?2) AND (?3=0 OR e.tag_id=?3)
 			AND (?4=0 OR e.is_task=(?4=2)) AND (?5=0 OR e.id>?5)
 			AND EXISTS (SELECT 1 FROM users_questions own WHERE own.question_id=e.id AND own.user_id=?1 AND own.deleted_at IS NULL)`,
@@ -79,6 +80,7 @@ func insertQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, id 
 	if e.Deleted {
 		return e, question.ErrInvalidQuestion
 	}
+
 	if err := question.ValidateTextLength(e.Text); err != nil {
 		return e, err
 	}
@@ -129,9 +131,19 @@ func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, ol
 		return e, question.ErrInvalidQuestion
 	}
 
+	shared, err := questionShared(ctx, tx, owner, old.ID)
+	if err != nil {
+		return e, err
+	}
+
+	if shared {
+		return e, ports.ErrCRUDConflict
+	}
+
 	if opts.PatchFields != 0 {
 		e = mergeQuestionPatch(old, e, opts.PatchFields)
 	}
+
 	if e.Text != old.Text {
 		if err := question.ValidateTextLength(e.Text); err != nil {
 			return e, err
@@ -149,7 +161,6 @@ func replaceQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, ol
 		e.Answers = old.Answers
 	}
 
-	var err error
 	if opts.PatchFields != 0 && opts.PatchFields&ports.QuestionAnswers == 0 {
 		_, err = question.Restore(e)
 	} else {
@@ -241,12 +252,26 @@ func storeQuestionAnswer(ctx context.Context, tx *sql.Tx, a question.Answer, pri
 	return err
 }
 
-func deleteQuestionRecord(ctx context.Context, tx *sql.Tx, _ learner.ID, e question.State) error {
-	if _, err := tx.ExecContext(ctx, "UPDATE questions SET deleted_at=CAST(unixepoch('subsec')*1000000 AS INTEGER),updated_at=CAST(unixepoch('subsec')*1000000 AS INTEGER) WHERE id=?1", e.ID); err != nil {
+func questionShared(ctx context.Context, tx *sql.Tx, owner learner.ID, id int64) (shared bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users_questions
+		WHERE question_id=?1 AND user_id<>?2 AND deleted_at IS NULL)`, id, owner).Scan(&shared)
+
+	return shared, err
+}
+
+func deleteQuestionRecord(ctx context.Context, tx *sql.Tx, owner learner.ID, e question.State) error {
+	shared, err := questionShared(ctx, tx, owner, e.ID)
+	if err != nil {
 		return err
 	}
 
-	_, err := tx.ExecContext(ctx, "UPDATE users_questions SET deleted_at=CAST(unixepoch('subsec')*1000000 AS INTEGER),updated_at=CAST(unixepoch('subsec')*1000000 AS INTEGER) WHERE question_id=?1 AND deleted_at IS NULL", e.ID)
+	if !shared {
+		if _, err := tx.ExecContext(ctx, "UPDATE questions SET deleted_at=CAST(unixepoch('subsec')*1000000 AS INTEGER),updated_at=CAST(unixepoch('subsec')*1000000 AS INTEGER) WHERE id=?1", e.ID); err != nil {
+			return err
+		}
+	}
+
+	_, err = tx.ExecContext(ctx, "UPDATE users_questions SET deleted_at=CAST(unixepoch('subsec')*1000000 AS INTEGER),updated_at=CAST(unixepoch('subsec')*1000000 AS INTEGER) WHERE question_id=?1 AND user_id=?2 AND deleted_at IS NULL", e.ID, owner)
 
 	return err
 }

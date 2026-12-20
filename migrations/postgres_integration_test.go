@@ -25,7 +25,12 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 
 		execMigrationSQL(t, db, "INSERT INTO users (tg_user_id, chat_id) VALUES (42, 42)")
 		execMigrationSQL(t, db, `
+			DROP TRIGGER schedule_study_reminder ON users_questions;
+			DROP FUNCTION schedule_study_reminder();
+			DROP TABLE study_reminders;
 			DROP TABLE mcp_card_keys;
+			DROP TABLE mcp_access_tokens;
+			DROP TABLE mcp_oauth_grants;
 			ALTER TABLE users_questions DROP COLUMN total_shown;
 			INSERT INTO tags (id, tag) VALUES (10, 'История');
 			INSERT INTO questions (id, tag_id) VALUES (10, 10);
@@ -46,8 +51,8 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err := db.QueryRowContext(ctx, `
 			SELECT max(version_id) FROM goose_db_version WHERE is_applied
 		`).Scan(&version)
-		if err != nil || version != 7 {
-			t.Fatalf("Goose version = %d, want 7 (error: %v)", version, err)
+		if err != nil || version != 10 {
+			t.Fatalf("Goose version = %d, want 10 (error: %v)", version, err)
 		}
 
 		var id int
@@ -60,6 +65,14 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err = db.QueryRowContext(ctx, "SELECT total_shown FROM users_questions WHERE user_id = 42 AND question_id = 10").Scan(&shown)
 		if err != nil || shown != 6 {
 			t.Fatalf("historical shows = %d, want 6 (error: %v)", shown, err)
+		}
+
+		var days int
+
+		err = db.QueryRowContext(ctx, `SELECT next_on - (now() AT TIME ZONE 'UTC')::date
+			FROM study_reminders WHERE learner_id = 42 AND enabled`).Scan(&days)
+		if err != nil || days != 2 {
+			t.Fatalf("existing learner reminder starts in %d days, want 2 (error: %v)", days, err)
 		}
 	})
 
