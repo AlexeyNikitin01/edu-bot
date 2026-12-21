@@ -1,0 +1,16 @@
+[Unit]
+Description=TimeClickEducationBot Piper
+
+[Service]
+Type=notify
+NotifyAccess=main
+WorkingDirectory=%h/tg-bot/piper-service
+ExecStart=%h/tg-bot/piper-service/venv/bin/python %h/tg-bot/piper-service/serve.py --models %h/tg-bot/piper-service/models
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+TimeoutStartSec=45s
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

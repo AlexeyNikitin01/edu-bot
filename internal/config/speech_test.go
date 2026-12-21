@@ -15,6 +15,7 @@ func TestLoadSpeech(t *testing.T) {
 		want Speech
 	}{
 		{name: "disabled"},
+		{name: "local service", want: Speech{PiperURL: "http://127.0.0.1:17839"}},
 		{
 			name: "both models",
 			want: Speech{PiperBin: piper, FFmpegBin: ffmpeg, RussianModel: russian, EnglishModel: english},
@@ -35,6 +36,7 @@ func TestLoadSpeech(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PIPER_URL", tt.want.PiperURL)
 			t.Setenv("PIPER_BIN", tt.want.PiperBin)
 			t.Setenv("FFMPEG_BIN", tt.want.FFmpegBin)
 			t.Setenv("PIPER_MODEL_RU", tt.want.RussianModel)

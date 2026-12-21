@@ -42,21 +42,27 @@ type Piper struct {
 	piper, ffmpeg    string
 	russian, english piperModel
 	detector         lingua.LanguageDetector
+	service          *piperService
 }
 
 func NewPiper(cfg config.Speech) Piper {
-	piper, _ := exec.LookPath(cfg.PiperBin)
-	ffmpeg, _ := exec.LookPath(cfg.FFmpegBin)
-
-	return Piper{
-		piper: piper, ffmpeg: ffmpeg,
-		russian: loadModel(cfg.RussianModel), english: loadModel(cfg.EnglishModel),
+	p := Piper{
 		detector: lingua.NewLanguageDetectorBuilder().FromLanguages(
 			lingua.Russian, lingua.English, lingua.Belarusian, lingua.Ukrainian,
 			lingua.Bulgarian, lingua.French, lingua.German, lingua.Spanish,
 			lingua.Portuguese, lingua.Italian,
 		).WithMinimumRelativeDistance(0.10).Build(),
 	}
+	if cfg.PiperURL != "" {
+		p.service = newPiperService(cfg.PiperURL)
+		return p
+	}
+
+	p.piper, _ = exec.LookPath(cfg.PiperBin)
+	p.ffmpeg, _ = exec.LookPath(cfg.FFmpegBin)
+	p.russian, p.english = loadModel(cfg.RussianModel), loadModel(cfg.EnglishModel)
+
+	return p
 }
 
 func loadModel(path string) piperModel {
@@ -99,16 +105,31 @@ func (p Piper) Synthesize(ctx context.Context, text string) ([]byte, error) {
 		return nil, errors.Join(ports.ErrAudioUnavailable, err)
 	}
 
-	if p.piper == "" || p.ffmpeg == "" || (p.russian.path == "" && p.english.path == "") {
+	if p.service == nil && (p.piper == "" || p.ffmpeg == "" || (p.russian.path == "" && p.english.path == "")) {
 		return nil, errors.Join(ports.ErrAudioUnavailable, ports.ErrAudioConfiguration)
 	}
 
-	model, err := p.model(text)
+	language, err := p.language(text)
 	if err != nil {
 		return nil, errors.Join(ports.ErrAudioUnavailable, err, run.Err())
 	}
 
-	voice, err := p.encode(run, text, model)
+	var voice []byte
+	if p.service != nil {
+		voice, err = p.service.synthesize(run, text, language)
+	} else {
+		model := p.english
+		if language == "ru" {
+			model = p.russian
+		}
+
+		if model.path == "" {
+			return nil, errors.Join(ports.ErrAudioUnavailable, ports.ErrAudioConfiguration)
+		}
+
+		voice, err = p.encode(run, text, model)
+	}
+
 	if err != nil {
 		return nil, errors.Join(ports.ErrAudioUnavailable, err)
 	}
@@ -116,34 +137,26 @@ func (p Piper) Synthesize(ctx context.Context, text string) ([]byte, error) {
 	return voice, nil
 }
 
-func (p Piper) model(text string) (piperModel, error) {
+func (p Piper) language(text string) (string, error) {
 	for _, letter := range text {
 		if unicode.IsLetter(letter) && !unicode.In(letter, unicode.Cyrillic, unicode.Latin) {
-			return piperModel{}, ports.ErrAudioLanguage
+			return "", ports.ErrAudioLanguage
 		}
 	}
 
 	lang, ok := p.detector.DetectLanguageOf(text)
 	if !ok {
-		return piperModel{}, ports.ErrAudioLanguage
+		return "", ports.ErrAudioLanguage
 	}
-
-	var model piperModel
 
 	switch lang {
 	case lingua.Russian:
-		model = p.russian
+		return "ru", nil
 	case lingua.English:
-		model = p.english
+		return "en", nil
 	default:
-		return piperModel{}, ports.ErrAudioLanguage
+		return "", ports.ErrAudioLanguage
 	}
-
-	if model.path == "" {
-		return piperModel{}, ports.ErrAudioConfiguration
-	}
-
-	return model, nil
 }
 
 func (p Piper) encode(ctx context.Context, text string, model piperModel) ([]byte, error) {
