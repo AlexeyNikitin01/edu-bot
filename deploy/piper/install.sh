@@ -23,10 +23,29 @@ fi
 
 umask 077
 mkdir -p -- "$piper_dir" "$models"
-if ! "$venv/bin/python" -m pip --version >/dev/null 2>&1; then
-    python3 -m venv "$venv"
+
+bootstrap_pip() (
+    local wheel_name=pip-26.3.1-py3-none-any.whl
+    local checksum=5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
+    local wheel_origin=https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4
+    local temp_dir wheel
+    temp_dir=$(mktemp -d "$piper_dir/.pip.XXXXXX")
+    wheel="$temp_dir/$wheel_name"
+    trap 'rm -f -- "$wheel"; rmdir -- "$temp_dir"' EXIT
+
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+        --output "$wheel" "$wheel_origin/$wheel_name"
+    printf '%s  %s\n' "$checksum" "$wheel" | sha256sum --quiet --check
+    PYTHONPATH="$wheel" "$venv/bin/python" -m pip --disable-pip-version-check install \
+        --ignore-installed --no-index --no-deps "$wheel"
+)
+
+if ! "$venv/bin/python" -I -m pip --version >/dev/null 2>&1; then
+    # Debian and Ubuntu can create the environment even when ensurepip is unavailable.
+    python3 -m venv --without-pip "$venv"
+    bootstrap_pip
 fi
-"$venv/bin/python" -m pip --disable-pip-version-check install --only-binary=:all: --no-cache-dir \
+"$venv/bin/python" -I -m pip --disable-pip-version-check install --only-binary=:all: --no-cache-dir \
     -r "$source_dir/requirements.txt"
 "$venv/bin/python" -c 'import imageio_ffmpeg, subprocess, sys
 encoders = subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-encoders"], text=True)
