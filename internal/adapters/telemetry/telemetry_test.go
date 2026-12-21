@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"bot/internal/ports"
+
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -68,6 +70,54 @@ func TestOTLPExport(t *testing.T) {
 	}
 }
 
+type audioTelemetryProbe struct{}
+
+func (audioTelemetryProbe) Synthesize(context.Context, string) ([]byte, error) {
+	return nil, errors.Join(ports.ErrAudioLanguage, errors.New("private flashcard"))
+}
+
+func TestAudioSignals(t *testing.T) {
+	mem := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(mem))
+
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+	tracer := provider.Tracer("test")
+	recorder := NewRecorder(tracer)
+
+	ctx, parent := tracer.Start(t.Context(), "study")
+	defer parent.End()
+
+	if _, err := recorder.WrapSpeech(audioTelemetryProbe{}).Synthesize(ctx, "private flashcard"); !errors.Is(err, ports.ErrAudioLanguage) {
+		t.Fatalf("результат синтеза: %v", err)
+	}
+
+	spans := mem.Ended()
+	if len(spans) != 1 || spans[0].Name() != "study.audio.synthesize" ||
+		spans[0].Parent().SpanID() != parent.SpanContext().SpanID() || len(spans[0].Events()) != 0 {
+		t.Fatalf("трассировка синтеза: %v", spans)
+	}
+
+	values := map[string]string{}
+	for _, field := range spans[0].Attributes() {
+		values[string(field.Key)] = field.Value.AsString()
+	}
+
+	if len(values) != 2 || values["outcome"] != "error" || values["audio.failure"] != "language" {
+		t.Fatalf("атрибуты синтеза: %v", values)
+	}
+
+	response := httptest.NewRecorder()
+	recorder.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+
+	body := response.Body.String()
+	if !strings.Contains(body, `tg_bot_operations_total{operation="study.audio.synthesize",outcome="error"} 1`) ||
+		!strings.Contains(body, `tg_bot_operation_duration_seconds_count{operation="study.audio.synthesize",outcome="error"} 1`) ||
+		strings.Contains(body, "private flashcard") {
+		t.Fatalf("метрики синтеза: %s", body)
+	}
+}
+
 func TestJaegerDelivery(t *testing.T) {
 	endpoint, ui := os.Getenv("TG_BOT_TEST_JAEGER_OTLP"), os.Getenv("TG_BOT_TEST_JAEGER_QUERY")
 	if endpoint == "" || ui == "" {
@@ -88,6 +138,10 @@ func TestJaegerDelivery(t *testing.T) {
 		traceID = trace.SpanContextFromContext(ctx).TraceID().String()
 		if err := signals.Observe(ctx, PostgresLearner, func(context.Context) error { return nil }); err != nil {
 			return err
+		}
+
+		if _, err := signals.WrapSpeech(audioTelemetryProbe{}).Synthesize(ctx, "private flashcard"); !errors.Is(err, ports.ErrAudioLanguage) {
+			return errors.New("неожиданный результат синтеза")
 		}
 
 		return exportCRUDProbe(ctx, signals.Recorder)
@@ -130,7 +184,8 @@ func TestJaegerDelivery(t *testing.T) {
 					}
 				}
 
-				if names["learner.identify"] && names["postgres.learner"] && names["postgres.tag.get"] && names["redis.draft.get"] {
+				if names["learner.identify"] && names["postgres.learner"] && names["postgres.tag.get"] && names["redis.draft.get"] &&
+					names["study.audio.synthesize"] {
 					return
 				}
 			}

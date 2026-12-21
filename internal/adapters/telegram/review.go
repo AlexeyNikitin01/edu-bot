@@ -21,19 +21,31 @@ type Review struct {
 	service  *study.Review
 	dispatch study.Dispatch
 	observe  func(context.Context, func(context.Context) error) error
+	speech   cardSpeech
 }
 
 func NewReview(service *study.Review, dispatch study.Dispatch, observe func(context.Context, func(context.Context) error) error) Review {
 	return Review{service: service, dispatch: dispatch, observe: observe}
 }
 
+func (a Review) WithCardAudio(audio *study.CardAudio, observe func(context.Context, func(context.Context) error) error) Review {
+	a.speech = cardSpeech{audio: audio, observe: observe}
+	return a
+}
+
 type Delivery struct {
 	bot     *telebot.Bot
 	observe func(context.Context, func(context.Context) error) error
+	speech  cardSpeech
 }
 
 func NewDelivery(bot *telebot.Bot, observe func(context.Context, func(context.Context) error) error) Delivery {
 	return Delivery{bot: bot, observe: observe}
+}
+
+func (d Delivery) WithCardAudio(audio *study.CardAudio, observe func(context.Context, func(context.Context) error) error) Delivery {
+	d.speech = cardSpeech{audio: audio, observe: observe}
+	return d
 }
 
 func (d Delivery) Send(ctx context.Context, id learner.ID, card ports.Card, owner string) ports.SendOutcome {
@@ -41,9 +53,27 @@ func (d Delivery) Send(ctx context.Context, id learner.ID, card ports.Card, owne
 		return ports.Rejected
 	}
 
-	err := d.observe(ctx, func(context.Context) error {
-		card.Shown++
-		_, err := d.bot.Send(&telebot.User{ID: int64(id)}, reviewText(card, false), telebot.ModeHTML, reviewButtons(card, owner, false))
+	data, audioErr := d.speech.audio.Prepare(ctx, card, ports.QuestionAudio)
+	if ctx.Err() != nil {
+		return ports.Rejected
+	}
+
+	card.Shown++
+	recipient := &telebot.User{ID: int64(id)}
+	err := d.observe(ctx, func(ctx context.Context) error {
+		if voice := voiceFromBytes(data); voice != nil {
+			err := d.speech.run(ctx, func(context.Context) error {
+				_, err := d.bot.Send(recipient, richReview(card, false, voice, nil, false), reviewButtons(card, owner, false))
+				return err
+			})
+			if !richReviewRejected(err) || ctx.Err() != nil {
+				return err
+			}
+
+			audioErr = ports.ErrAudioUnavailable
+		}
+
+		_, err := d.bot.Send(recipient, reviewTextWithAudioStatus(card, false, audioErr != nil), telebot.ModeHTML, reviewButtons(card, owner, false))
 		return err
 	})
 
@@ -142,9 +172,48 @@ func (a Review) View(show bool) telebot.HandlerFunc {
 				return err
 			}
 
-			return c.Edit(reviewText(card, show), telebot.ModeHTML, reviewButtons(card, owner, show))
+			err = a.editReview(ctx, c, id, card, owner, show)
+			if errors.Is(err, telebot.ErrMessageNotModified) {
+				return c.Respond()
+			}
+
+			return err
 		})
 	}
+}
+
+func (a Review) editReview(ctx context.Context, c telebot.Context, id learner.ID, card ports.Card, owner string, show bool) error {
+	buttons := reviewButtons(card, owner, show)
+	cb := c.Callback()
+	if cb == nil || cb.Message == nil || cb.Message.Chat == nil ||
+		cb.Message.Chat.Type != telebot.ChatPrivate || cb.Message.Chat.ID != int64(id) || cb.Message.ID <= 0 {
+		return c.Edit(reviewText(card, show), telebot.ModeHTML, buttons)
+	}
+
+	questionVoice := questionVoiceFrom(cb.Message)
+	var answerVoice *telebot.Voice
+	var unavailable bool
+	if show {
+		data, err := a.speech.audio.Prepare(ctx, card, ports.AnswerAudio)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		answerVoice, unavailable = voiceFromBytes(data), err != nil
+	}
+
+	if questionVoice != nil || answerVoice != nil {
+		err := a.speech.run(ctx, func(context.Context) error {
+			return c.Edit(richReview(card, show, questionVoice, answerVoice, unavailable), buttons)
+		})
+		if errors.Is(err, telebot.ErrMessageNotModified) || !richReviewRejected(err) || ctx.Err() != nil {
+			return err
+		}
+
+		unavailable = true
+	}
+
+	return c.Edit(reviewTextWithAudioStatus(card, show, unavailable), telebot.ModeHTML, buttons)
 }
 
 func (a Review) Rate(correct bool) telebot.HandlerFunc {

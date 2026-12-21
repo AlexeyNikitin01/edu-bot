@@ -108,3 +108,25 @@ Compose доступен для локальной разработки с Redis
 ```bash
 journalctl --user -u timeclick-education-bot.service -n 50
 ```
+
+### Локальное озвучивание карточек
+
+Установите Piper 1.9.1 в отдельное окружение Python на сервере. Подготовьте FFmpeg с кодировщиком `libopus` и скачайте русскую и английскую модели из закреплённой ревизии в руководстве по проверке. Для каждой модели разместите рядом соответствующий файл `.onnx.json`. [Версии и модели](../specs/004-tag-card-audio/quickstart.md#результаты-фазы-1).
+
+```bash
+python3 -m venv ~/tg-bot/piper
+~/tg-bot/piper/bin/python -m pip install piper-tts==1.9.1
+ffmpeg -hide_banner -encoders | grep libopus
+```
+
+Добавьте секцию в пользовательское переопределение командой `systemctl --user edit timeclick-education-bot.service`. Укажите абсолютные пути, доступные пользователю бота. Этот же процесс обслуживает отправку карточек по кнопке и фоновую выдачу.
+
+```ini
+[Service]
+Environment="PIPER_BIN=/home/bot/tg-bot/piper/bin/piper"
+Environment="FFMPEG_BIN=/usr/bin/ffmpeg"
+Environment="PIPER_MODEL_RU=/home/bot/tg-bot/voices/ru_RU-dmitri-medium.onnx"
+Environment="PIPER_MODEL_EN=/home/bot/tg-bot/voices/en_US-lessac-medium.onnx"
+```
+
+Перезапустите `timeclick-education-bot.service` и выполните пробное повторение по руководству. При отсутствии исполняемых файлов или выбранной модели бот отправляет текст карточки. Для включённого тега при сбое аудио появляется уведомление. В Grafana доступны число вызовов, ошибки и длительность операций озвучивания. В Jaeger причины отказа помечаются фиксированными значениями `audio.failure`. [Пробный прогон](../specs/004-tag-card-audio/quickstart.md#сквозная-проверка-в-тестовом-telegram-боте).

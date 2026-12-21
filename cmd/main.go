@@ -14,6 +14,7 @@ import (
 
 	draftredis "bot/internal/adapters/redis"
 	"bot/internal/adapters/scheduler"
+	"bot/internal/adapters/speech"
 	"bot/internal/adapters/sqlite"
 	"bot/internal/adapters/telegram"
 	"bot/internal/adapters/telemetry"
@@ -112,13 +113,17 @@ func main() {
 	catalogAdapter := telegram.NewCatalog(create, nil, signals.For(telemetry.CreateQuestion))
 	catalogStore := sqlite.NewCatalogStore(db, signals.For(telemetry.PostgresCatalog))
 	tags := signals.WrapCRUD(sqlite.NewTagCRUD(db), telemetry.CRUDTag)
-	management := catalog.NewManagement(catalogStore, catalogStore, create).WithTagUpdater(tags)
+	management := catalog.NewManagement(catalogStore, catalogStore, create).WithTagUpdater(tags).WithTagAudio(signals.WrapTagAudio(catalogStore))
 	catalogAdapter.WithManagement(management, signals.For(telemetry.ManageCatalog))
 	reviewStore := sqlite.NewReviewStore(db, signals.For(telemetry.ReviewPostgres))
 	review := study.NewReview(reviewStore, reservations, time.Now, rand.Intn)
-	dispatch := study.NewDispatch(reviewStore, reservations, telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)), time.Now)
+	audio := study.NewCardAudio(signals.WrapSpeech(speech.NewPiper(config.LoadSpeech())))
+	audioObserver := signals.For(telemetry.SendCardAudio)
+	delivery := telegram.NewDelivery(bot, signals.For(telemetry.SendQuestion)).WithCardAudio(audio, audioObserver)
+	dispatch := study.NewDispatch(reviewStore, reservations, delivery, time.Now)
+	reviewAdapter := telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)).WithCardAudio(audio, audioObserver)
 	practice := study.NewPractice(sqlite.NewPracticeStore(db, signals.For(telemetry.PracticePostgres)), review)
-	telegram.ConfigureBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, telegram.NewReview(review, dispatch, signals.For(telemetry.ReviewQuestion)), telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)), telegram.MCPOAuthLogin(sqlite.NewMCPOAuth(db)))
+	telegram.ConfigureBot(ctx, bot, telegram.Identity(ctx, enroll, signals.For(telemetry.Identify)), catalogAdapter, reviewAdapter, telegram.NewTasks(practice, signals.For(telemetry.PracticeTask)), telegram.MCPOAuthLogin(sqlite.NewMCPOAuth(db)))
 	telegram.ConfigureReminders(bot, sqlite.NewStudyReminders(db))
 
 	if mcpEndpoint != nil {

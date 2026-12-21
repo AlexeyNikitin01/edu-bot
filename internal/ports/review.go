@@ -19,6 +19,7 @@ type Card struct {
 	TagID                 int64
 	Text, Tag, Answer     string
 	Active, Task          bool
+	AudioEnabled          bool
 	Shown, Correct, Wrong int64
 }
 

@@ -16,6 +16,7 @@ type Management struct {
 	write    ports.CatalogWrite
 	creation *Creation
 	tags     ports.TagUpdater
+	audio    ports.TagAudioSettings
 }
 
 func NewManagement(read ports.CatalogRead, write ports.CatalogWrite, creation *Creation) Management {
@@ -26,6 +27,27 @@ func (m Management) WithTagUpdater(tags ports.TagUpdater) Management {
 	m.tags = tags
 
 	return m
+}
+
+func (m Management) WithTagAudio(settings ports.TagAudioSettings) Management {
+	m.audio = settings
+	return m
+}
+
+func (m Management) TagAudio(ctx context.Context, id learner.ID, tagID int64) (bool, error) {
+	if m.audio == nil {
+		return false, nil
+	}
+
+	return m.audio.TagAudio(ctx, id, tagID)
+}
+
+func (m Management) SetTagAudio(ctx context.Context, id learner.ID, tagID int64, enabled bool) error {
+	if m.audio == nil {
+		return ports.ErrMissing
+	}
+
+	return m.audio.SetTagAudio(ctx, id, tagID, enabled)
 }
 
 func (m Management) Browse(ctx context.Context, id learner.ID, filter ports.BrowseFilter, index int) (ports.Page[ports.BrowseRow], error) {

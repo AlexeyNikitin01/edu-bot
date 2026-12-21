@@ -17,6 +17,7 @@ func (dispatchCards) RecordShown(context.Context, learner.ID, ports.Card) error 
 func (dispatchCards) DueLearners(context.Context, time.Time) ([]learner.ID, error) {
 	return []learner.ID{21}, nil
 }
+
 func (dispatchCards) DueCard(context.Context, learner.ID, time.Time, int64) (ports.Card, error) {
 	return ports.Card{ID: 7}, nil
 }

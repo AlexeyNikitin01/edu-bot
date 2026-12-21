@@ -28,6 +28,7 @@ type table struct {
 var tables = []table{
 	{"users", "tg_user_id,chat_id,first_name,created_at,updated_at,deleted_at,block", false},
 	{"tags", "id,tag,created_at,updated_at,deleted_at,is_pause", false},
+	{"learner_tag_audio", "learner_id,tag_id", true},
 	{"questions", "id,question,created_at,updated_at,deleted_at,tag_id,is_task", false},
 	{"answers", "id,question_id,answer,is_correct,created_at,updated_at,deleted_at", false},
 	{"users_questions", "id,question_id,user_id,total_correct,total_wrong,is_edu,poll_id,time_repeat,total_serial,correct_answer,is_pause,created_at,updated_at,deleted_at,total_shown", false},

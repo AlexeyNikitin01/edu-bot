@@ -57,6 +57,14 @@ func nameOf(operation Operation) string {
 		return "study.practice"
 	case PracticePostgres:
 		return "postgres.practice"
+	case ReadTagAudio:
+		return "study.audio.setting.read"
+	case WriteTagAudio:
+		return "study.audio.setting.write"
+	case SynthesizeCardAudio:
+		return "study.audio.synthesize"
+	case SendCardAudio:
+		return "study.audio.send"
 	default:
 		return "unknown"
 	}

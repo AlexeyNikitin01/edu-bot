@@ -36,9 +36,10 @@ func (s ReviewStore) run(ctx context.Context, call func(context.Context) error) 
 }
 
 const cardColumns = `SELECT q.id,q.tag_id,q.question,t.tag,a.answer,uq.is_edu,q.is_task,
-	greatest(uq.total_shown,uq.total_correct+uq.total_wrong),uq.total_correct,uq.total_wrong
+	greatest(uq.total_shown,uq.total_correct+uq.total_wrong),uq.total_correct,uq.total_wrong,audio.tag_id IS NOT NULL
 	FROM users_questions uq JOIN questions q ON q.id=uq.question_id
 	JOIN tags t ON t.id=q.tag_id
+	LEFT JOIN learner_tag_audio audio ON audio.learner_id=uq.user_id AND audio.tag_id=q.tag_id
 	JOIN answers a ON a.question_id=q.id AND a.is_correct AND a.deleted_at IS NULL
 	WHERE uq.user_id=$1 AND uq.deleted_at IS NULL AND q.deleted_at IS NULL`
 
@@ -101,7 +102,7 @@ func readCard(rows *sql.Rows, err error) (ports.Card, error) {
 
 	var result ports.Card
 	if err = rows.Scan(&result.ID, &result.TagID, &result.Text, &result.Tag, &result.Answer, &result.Active, &result.Task,
-		&result.Shown, &result.Correct, &result.Wrong); err != nil {
+		&result.Shown, &result.Correct, &result.Wrong, &result.AudioEnabled); err != nil {
 		return ports.Card{}, err
 	}
 
