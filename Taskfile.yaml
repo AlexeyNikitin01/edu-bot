@@ -38,7 +38,7 @@ tasks:
       - sh: test -n "$TG_BOT_TEST_REDIS_ADDR"
         msg: Укажите адрес тестового Redis в TG_BOT_TEST_REDIS_ADDR
     cmds:
-      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations
+      - go test -count=1 -v ./internal/adapters/postgres ./internal/adapters/redis ./migrations ./cmd/migrate-sqlite
 
   test:mcp:integration:
     desc: Выполнить проверки MCP с временной SQLite

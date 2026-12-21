@@ -2,10 +2,13 @@ package telegram
 
 import (
 	"context"
+
 	"fmt"
+
 	"testing"
 
 	"bot/internal/adapters/telegram/question"
+
 	"bot/internal/ports"
 
 	"gopkg.in/telebot.v4"
@@ -57,4 +60,30 @@ func TestReviewTransport(t *testing.T) {
 			}
 		}
 	}
+}
+
+type reviewAudioContext struct {
+	telebot.Context
+	cb      *telebot.Callback
+	editErr error
+	edited  string
+}
+
+func (c *reviewAudioContext) Callback() *telebot.Callback { return c.cb }
+func (c *reviewAudioContext) Sender() *telebot.User       { return c.cb.Sender }
+func (c *reviewAudioContext) Data() string                { return "7:owner" }
+func (c *reviewAudioContext) Get(string) any              { return nil }
+func (c *reviewAudioContext) Respond(...*telebot.CallbackResponse) error {
+	return nil
+}
+func (c *reviewAudioContext) Edit(value interface{}, _ ...interface{}) error {
+	c.edited, _ = value.(string)
+	return c.editErr
+}
+
+type reviewSpeech func(string)
+
+func (s reviewSpeech) Synthesize(_ context.Context, text string) ([]byte, error) {
+	s(text)
+	return []byte("voice"), nil
 }

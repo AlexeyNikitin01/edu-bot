@@ -52,6 +52,7 @@ bearer_token_env_var = "EDU_MCP_TOKEN"
 | `cache.ttl.day` | Длительность для черновиков и резервов в формате Go, например `168h`. При отсутствующем или неположительном значении используется 7 дней. | — |
 | `telemetry.metrics_addr` | Адрес HTTP-сервера метрик, например `127.0.0.1:8080`. Пустое значение отключает сервер. | `TELEMETRY_METRICS_ADDR` |
 | `telemetry.traces_url` | Полный URL приёмника OTLP/HTTP, включая `/v1/traces`. Пустое значение отключает экспорт. | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` |
+| — | Локальный адрес постоянно работающего Piper в формате HTTP с IP loopback | `PIPER_URL` |
 
 Бот автоматически применяет встроенные миграции SQLite. Рабочий `etc/config.yml` и файлы базы исключены из Git. [Драйвер и настройки SQLite](../internal/adapters/sqlite/client.go) · [Правила исключения](../.gitignore)
 
@@ -97,7 +98,7 @@ Compose доступен для локальной разработки с Redis
 
 ## Развёртывание из GitHub Actions
 
-При пуше в `main` CI запускает тесты, собирает Linux-бинарник `edu`, передаёт его по SSH и перезапускает пользовательский сервис `timeclick-education-bot.service`. Перед заменой бинарника CI проверяет, что новый выпуск открывает SQLite. Сборка доступна в артефакте `edu-linux`, вывод тестов — в `go-test-log`. [Workflow](../.github/workflows/deploy.yml)
+При пуше в `main` CI запускает тесты и передаёт по SSH Linux-бинарник `edu` и файлы установки Piper. На сервере CI проверяет SQLite, запускает пользовательский сервис Piper, проверяет его готовность и затем перезапускает бота. Сборка доступна в артефакте `edu-linux`, вывод тестов — в `go-test-log`. [Workflow](../.github/workflows/deploy.yml)
 
 На сервере нужен доступный для записи `~/tg-bot`, конфиг `~/tg-bot/etc/config.yml` с токеном, а также работающий пользовательский systemd. Администратор может включить его для SSH-пользователя командой `sudo loginctl enable-linger USER`. При переходе со старой базы подготовьте SQLite до первого деплоя и остановите старый экземпляр бота с тем же токеном.
 
@@ -108,3 +109,46 @@ Compose доступен для локальной разработки с Redis
 ```bash
 journalctl --user -u timeclick-education-bot.service -n 50
 ```
+
+### Развёртывание Piper рядом с ботом
+
+На Linux AMD64 или ARM64 с glibc 2.28 и новее подготовьте Python 3.11–3.14 с модулем `venv` и `curl`. Например, на Debian 12 или Ubuntu 24.04 администратор один раз выполняет:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3-venv curl
+```
+
+При автоматическом деплое GitHub Actions установит Piper, ONNX Runtime и FFmpeg в `~/tg-bot/piper-service/venv` от имени пользователя бота. Модели английского и русского скачиваются при первом развёртывании. Последующие деплои переиспользуют файлы с совпадающими контрольными суммами. Сервис `timeclick-education-piper.service` держит обе модели в памяти, использует по одному потоку ONNX Runtime и обслуживает один синтез за раз. Бот обращается к нему по `http://127.0.0.1:17839`. Порт доступен только на сервере.
+
+Для ручной установки на сервер с актуальной сборкой `edu` и пользовательским сервисом бота выполните из корня копии репозитория:
+
+```bash
+bash deploy/piper/install.sh "$HOME/tg-bot"
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -d "$unit_dir"
+install -m 0644 deploy/piper/timeclick-education-piper.service "$unit_dir/"
+systemctl --user daemon-reload
+systemctl --user enable --now timeclick-education-piper.service
+curl -fsS --noproxy '*' http://127.0.0.1:17839/health
+```
+
+Для повторной ручной установки выполните `systemctl --user restart timeclick-education-piper.service`, чтобы запустить обновлённый процесс. Готовый сервис отвечает `ready`. После этого задайте связь с Piper через `systemctl --user edit timeclick-education-bot.service`:
+
+```ini
+[Unit]
+Wants=timeclick-education-piper.service
+After=timeclick-education-piper.service
+
+[Service]
+Environment=PIPER_URL=http://127.0.0.1:17839
+```
+
+Перезапустите бота и выполните пробное повторение с включённым озвучиванием:
+
+```bash
+systemctl --user restart timeclick-education-bot.service
+journalctl --user -u timeclick-education-piper.service -n 50
+```
+
+Штатная карточка содержит текст и голосовой блок. При недоступном или занятом Piper бот показывает текст с пометкой о недоступности озвучивания. Пустая `PIPER_URL` позволяет использовать прежний локальный CLI через `PIPER_BIN`, `FFMPEG_BIN`, `PIPER_MODEL_RU` и `PIPER_MODEL_EN`. [Пробный прогон](../specs/004-tag-card-audio/quickstart.md#сквозная-проверка-в-тестовом-telegram-боте).

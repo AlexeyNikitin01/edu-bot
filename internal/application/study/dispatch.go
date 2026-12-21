@@ -120,6 +120,7 @@ func (d Dispatch) send(ctx context.Context, id learner.ID, now time.Time, replac
 	case ports.Sent:
 		record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
+
 		return true, d.cards.RecordShown(record, id, card)
 	case ports.Rejected:
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

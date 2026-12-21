@@ -70,6 +70,7 @@ func tagHandlersCRUD(b *telebot.Bot, catalog Catalog) {
 	b.Handle(&telebot.InlineButton{Unique: tags.INLINE_PAUSE_TAG}, catalog.TagAction(false, true))
 	b.Handle(&telebot.InlineButton{Unique: tags.INLINE_BTN_DELETE_QUESTIONS_BY_TAG}, catalog.TagAction(true, false))
 	b.Handle(&telebot.InlineButton{Unique: DeleteTagID}, catalog.TagAction(true, true))
+	b.Handle(&telebot.InlineButton{Unique: tagAudioID}, catalog.ToggleTagAudio)
 
 	// Пагинация тегов
 	b.Handle(&telebot.InlineButton{Unique: tags.INLINE_PAGINATION_PREV}, catalog.TagPage)

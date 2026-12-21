@@ -22,6 +22,7 @@ import (
 const (
 	SelectTagID = "select_tag_id"
 	DeleteTagID = "delete_tag_id"
+	tagAudioID  = "tag_audio"
 )
 
 func (a *Catalog) WithManagement(manage catalog.Management, observe func(context.Context, func(context.Context) error) error) {
@@ -107,7 +108,23 @@ func (a Catalog) renderTags(ctx context.Context, c telebot.Context, id learner.I
 		}
 
 		topic := fmt.Sprintf("%d:%d", t.ID, p.Index)
-		rows = append(rows, m.Row(listTitleButton(t.Name, tags.INLINE_BTN_QUESTION_BY_TAG, "id:"+topic, position)),
+		enabled, err := a.manage.TagAudio(ctx, id, t.ID)
+		if errors.Is(err, ports.ErrMissing) {
+			continue
+		}
+
+		if err != nil {
+			return err
+		}
+
+		audioLabel, target := "Озвучивание: выкл.", 1
+		if enabled {
+			audioLabel, target = "Озвучивание: вкл.", 0
+		}
+
+		audioWire := fmt.Sprintf("%d:id:%d:0:%d", target, t.ID, p.Index)
+		rows = append(rows, m.Row(listTitleButton(t.Name, tags.INLINE_BTN_QUESTION_BY_TAG, "id:"+topic, position),
+			m.Data(audioLabel, tagAudioID, audioWire)),
 			m.Row(m.Data(question.BtnEdit, tags.INLINE_EDIT_TAG, wire),
 				m.Data(label, tags.INLINE_PAUSE_TAG, topic),
 				m.Data(question.INLINE_NAME_DELETE, DeleteTagID, topic)))
@@ -140,6 +157,8 @@ func (a Catalog) renderTags(ctx context.Context, c telebot.Context, id learner.I
 		}
 	} else if p.Total == 0 {
 		text = "📚 <b>Мои вопросы</b>\n\nЗдесь появятся теги ваших вопросов."
+	} else {
+		text += "\n<i>Бот синтезирует голос локально и отправляет запись в Telegram.</i>"
 	}
 
 	if replace && c.Callback() != nil {
@@ -323,8 +342,30 @@ func (a Catalog) renderQuestions(ctx context.Context, c telebot.Context, id lear
 	for _, q := range p.Entries {
 		titles = append(titles, q.Text)
 	}
+
 	heading := fmt.Sprintf("📚 <b>%s</b>\n<i>Страница %d из %d</i>", html.EscapeString(messageExcerpt(r.tag, 250)), p.Index+1, p.Pages())
 	return c.Edit(questionListText(heading, titles), telebot.ModeHTML, m)
+}
+
+func (a Catalog) ToggleTagAudio(c telebot.Context) error {
+	return a.manageAction(c, func(ctx context.Context, id learner.ID) error {
+		target, data, _ := strings.Cut(c.Data(), ":")
+
+		r, err := parseCatalogRoute(data, false, false)
+		if err != nil || r.tagID <= 0 || (target != "0" && target != "1") {
+			return ports.ErrMissing
+		}
+
+		if err := a.manage.SetTagAudio(ctx, id, r.tagID, target == "1"); err != nil {
+			return err
+		}
+
+		if err := a.renderTags(ctx, c, id, r.tagPage, false, true); err != nil && !errors.Is(err, telebot.ErrMessageNotModified) {
+			return err
+		}
+
+		return c.Respond()
+	})
 }
 
 func (a Catalog) QuestionAction(remove bool) telebot.HandlerFunc {

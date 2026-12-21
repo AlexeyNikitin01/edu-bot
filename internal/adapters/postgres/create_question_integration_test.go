@@ -60,6 +60,7 @@ func openCommittedCounted(t *testing.T, counter *queryCount) (context.Context, *
 
 	exec(readBaselineSchema(t))
 	exec(readUpMigration(t, "00007_question_shown.sql"))
+	exec(readUpMigration(t, "00011_learner_tag_audio.sql"))
 
 	return ctx, db, conn, schema, exec
 }

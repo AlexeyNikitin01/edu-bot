@@ -28,6 +28,7 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 			DROP TRIGGER schedule_study_reminder ON users_questions;
 			DROP FUNCTION schedule_study_reminder();
 			DROP TABLE study_reminders;
+			DROP TABLE learner_tag_audio;
 			DROP TABLE mcp_card_keys;
 			DROP TABLE mcp_access_tokens;
 			DROP TABLE mcp_oauth_grants;
@@ -51,8 +52,8 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err := db.QueryRowContext(ctx, `
 			SELECT max(version_id) FROM goose_db_version WHERE is_applied
 		`).Scan(&version)
-		if err != nil || version != 10 {
-			t.Fatalf("Goose version = %d, want 10 (error: %v)", version, err)
+		if err != nil || version != 11 {
+			t.Fatalf("Goose version = %d, want 11 (error: %v)", version, err)
 		}
 
 		var id int
@@ -65,6 +66,13 @@ func TestEmbeddedPostgresMigration(t *testing.T) {
 		err = db.QueryRowContext(ctx, "SELECT total_shown FROM users_questions WHERE user_id = 42 AND question_id = 10").Scan(&shown)
 		if err != nil || shown != 6 {
 			t.Fatalf("historical shows = %d, want 6 (error: %v)", shown, err)
+		}
+
+		var audio int
+
+		err = db.QueryRowContext(ctx, "SELECT count(*) FROM learner_tag_audio").Scan(&audio)
+		if err != nil || audio != 0 {
+			t.Fatalf("audio settings after migration = %d, want 0 (error: %v)", audio, err)
 		}
 
 		var days int

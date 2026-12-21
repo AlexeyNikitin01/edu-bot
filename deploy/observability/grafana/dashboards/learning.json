@@ -2,7 +2,7 @@
   "uid": "tg-bot-learning",
   "title": "Операции TimeClickEducationBot",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "tags": ["tg-bot"],
   "refresh": "30s",
   "time": {"from": "now-1h", "to": "now"},
@@ -37,6 +37,27 @@
       "fieldConfig": {"defaults": {"unit": "s"}},
       "targets": [
         {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(tg_bot_operation_duration_seconds_bucket[5m])))", "legendFormat": "{{operation}}"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Вызовы озвучивания за 5 минут",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "tg-bot-prometheus"},
+      "gridPos": {"x": 0, "y": 19, "w": 12, "h": 9},
+      "targets": [
+        {"refId": "A", "expr": "sum by (operation, outcome) (increase(tg_bot_operations_total{operation=~\"study[.]audio[.].*\"}[5m]))", "legendFormat": "{{operation}} · {{outcome}}"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Длительность озвучивания, p95",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "tg-bot-prometheus"},
+      "gridPos": {"x": 12, "y": 19, "w": 12, "h": 9},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(tg_bot_operation_duration_seconds_bucket{operation=~\"study[.]audio[.].*\"}[5m])))", "legendFormat": "{{operation}}"}
       ]
     }
   ]
